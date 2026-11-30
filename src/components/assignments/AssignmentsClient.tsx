@@ -20,6 +20,7 @@ export default function AssignmentsClient({ assignments, hasCanvas, userTz, init
   const focusedId = params.get("assignment");
   const course = params.get("course") ?? "";
   const search = params.get("q") ?? "";
+  const hasSearchFilters = Boolean(course || search.trim());
   const rangeKey = filter === "completed" ? "history" : "ahead";
   const requestedDays = Number(params.get(rangeKey));
   const days = [7, 14, 30].includes(requestedDays) ? requestedDays : filter === "completed" ? 7 : 14;
@@ -47,7 +48,8 @@ export default function AssignmentsClient({ assignments, hasCanvas, userTz, init
     for (const [key, value] of Object.entries(values)) {
       if (value) next.set(key, value); else next.delete(key);
     }
-    window.history[replace ? "replaceState" : "pushState"](null, "", `${pathname}?${next}`);
+    const query = next.toString();
+    window.history[replace ? "replaceState" : "pushState"](null, "", query ? `${pathname}?${query}` : pathname);
   }
 
   if (!hasCanvas) return (
@@ -102,6 +104,7 @@ export default function AssignmentsClient({ assignments, hasCanvas, userTz, init
             </select>
           </label>}
         </div>
+        {hasSearchFilters && <button type="button" onClick={() => update({ course: "", q: "" })} className="min-h-11 text-sm font-semibold text-info underline underline-offset-4 hover:text-info-hover">Clear search and course filters</button>}
         {filter === "upcoming" && overdueCount > 0 && <button type="button" onClick={() => update({ filter: "overdue" })} className="flex w-full items-center justify-between gap-3 rounded-sm border-l-4 border-danger bg-danger-soft p-4 text-left text-danger">
           <span><strong>{overdueCount} overdue {overdueCount === 1 ? "assignment" : "assignments"}</strong><span className="block text-sm mt-1">Review, mark complete, or dismiss. Reminders stop after 3 days.</span></span><ArrowRight size={20} className="shrink-0" />
         </button>}
@@ -112,7 +115,7 @@ export default function AssignmentsClient({ assignments, hasCanvas, userTz, init
         <p aria-live="polite" className="text-sm text-muted-foreground">{results.length ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, results.length)} of ${results.length}` : "0 assignments"}</p>
       </div>
       {filter === "completed" && <p className="text-sm text-muted-foreground">Dates show when CourseCue recorded completion, which may be later than your Canvas submission.</p>}
-      {results.length ? <AssignmentGroups assignments={visible} filter={focusedId ? (visible[0]?.is_completed ? "completed" : "all") : filter} now={now} userTz={userTz} /> : <section className="rounded-sm border border-border bg-card p-8 text-center">
+      {results.length ? <AssignmentGroups assignments={visible} filter={focusedId ? (visible[0]?.is_completed ? "completed" : "all") : filter} now={now} userTz={userTz} showOlderOverdue={Boolean(focusedId) || hasSearchFilters} /> : <section className="rounded-sm border border-border bg-card p-8 text-center">
         <h3 className="font-bold text-lg">{focusedId ? "This assignment is no longer in your current view" : "Nothing in this view"}</h3>
         <p className="mt-2 text-sm text-muted-foreground">{focusedId ? "It may have been dismissed or moved outside recent history." : "Try another date range, search, or course. Your other assignments are still available."}</p>
         <button type="button" onClick={() => update({ filter: "all", q: "", course: "" })} className="mt-4 min-h-11 rounded-sm bg-primary px-4 text-sm font-bold text-primary-foreground">View all open work</button>

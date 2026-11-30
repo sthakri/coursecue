@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, Zap } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
+import BrandMark from "@/components/BrandMark";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,15 +12,12 @@ import { Button } from "@/components/ui/button";
 import { authErrorMessage } from "@/lib/auth-errors";
 import AuthBrandPanel from "@/components/auth/AuthBrandPanel";
 
-export default function ResetPasswordPage() {
+export default function ResetPasswordPage({ searchParams }: {
+  searchParams: Promise<{ email?: string | string[] }>;
+}) {
   const router = useRouter();
-  // Login redirects here as /reset-password?email=... after sending the code.
-  // Reading location once in an initializer avoids a useSearchParams+Suspense wrapper.
-  const [email, setEmail] = useState(() =>
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("email") ?? ""
-      : ""
-  );
+  const initialEmail = use(searchParams).email;
+  const [email, setEmail] = useState(typeof initialEmail === "string" ? initialEmail : "");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -89,9 +87,7 @@ export default function ResetPasswordPage() {
       <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-sm mb-8">
           <Link href="/" className="inline-flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-primary/40 bg-primary-soft shadow-none">
-              <Zap size={14} className="text-primary" fill="currentColor" />
-            </div>
+            <BrandMark />
             <span className="font-bold text-lg text-foreground tracking-tight">CourseCue</span>
           </Link>
         </div>

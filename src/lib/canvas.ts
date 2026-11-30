@@ -11,8 +11,7 @@ export type CanvasCourse = {
   course_code?: string;
 };
 
-// ponytail: one subclass beats a string sniff. 401 is the only auth signal
-// Canvas returns; everything else stays a generic Error.
+// Canvas returns 401 for both invalid tokens and some permission errors.
 export class CanvasAuthError extends Error {
   constructor(message: string) {
     super(message);
@@ -49,7 +48,15 @@ export async function fetchAllPages<T>(
 
     if (!response.ok) {
       if (response.status === 401) {
-        throw new CanvasAuthError(`Canvas returned 401 — token expired or revoked`);
+        if (response.headers.has("WWW-Authenticate")) {
+          throw new CanvasAuthError("Canvas rejected the access token.");
+        }
+        // Some installations strip the authentication header. Confirm on
+        // the user's own profile before claiming their token is invalid.
+        const profile = await canvasRequest(`${origin}/api/v1/users/self/profile`, token);
+        if (profile.status === 401) throw new CanvasAuthError("Canvas rejected the access token.");
+        if (profile.ok) throw new CanvasPermissionError("Canvas did not allow access to this coursework.");
+        throw new Error(`Canvas token check returned HTTP ${profile.status}`);
       }
       if (response.status === 403) throw new CanvasPermissionError("Canvas did not allow access to this coursework.");
       throw new Error(`Canvas API returned HTTP ${response.status}: ${response.statusText}`);
@@ -177,8 +184,9 @@ export function plannerItemToAssignment(item: unknown, domain: string): CanvasAs
   const rawUrl = typeof record.html_url === "string" ? record.html_url : null;
   let html_url: string | null = null;
   try {
-    const url = new URL(rawUrl ?? "", `https://${domain}`);
-    if (rawUrl && url.origin === `https://${domain}` && !url.username && !url.password) html_url = url.href;
+    const origin = `https://${domain.toLowerCase()}`;
+    const url = new URL(rawUrl ?? "", origin);
+    if (rawUrl && url.origin === origin && !url.username && !url.password) html_url = url.href;
   } catch { /* Unusable external URLs never become links. */ }
   const itemId = Number(plannable?.assignment_id ?? record.plannable_id);
   const courseId = Number(record.course_id);
@@ -274,7 +282,8 @@ export async function testCanvasConnection(
       return { success: false, courseCount: 0, error };
     }
 
-    const courses: unknown[] = await response.json();
+    const courses: unknown = await response.json();
+    if (!Array.isArray(courses)) throw new Error("Unexpected Canvas response");
     return { success: true, courseCount: courses.length };
   } catch {
     return {

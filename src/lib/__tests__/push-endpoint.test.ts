@@ -69,7 +69,17 @@ describe("stored push subscription sends", () => {
     const subscription = { endpoint: allowed[0], keys };
     await sendPushNotification(subscription, "Reminder", "CourseCue", 3600);
     expect(push.sendNotification).toHaveBeenCalledWith(
-      subscription, JSON.stringify({ title: "CourseCue", body: "Reminder" }), { TTL: 3600 },
+      subscription, JSON.stringify({ title: "CourseCue", body: "Reminder" }), { TTL: 3600, timeout: 10_000 },
+    );
+  });
+
+  it("sets the token reconnect destination without a payload URL", async () => {
+    const subscription = { endpoint: allowed[0], keys };
+    await sendPushNotification(subscription, "Reconnect Canvas", "Canvas needs attention", 3600, undefined, undefined, "canvas-reconnect");
+    expect(push.sendNotification).toHaveBeenCalledWith(
+      subscription,
+      JSON.stringify({ title: "Canvas needs attention", body: "Reconnect Canvas", destination: "canvas-reconnect" }),
+      { TTL: 3600, timeout: 10_000 },
     );
   });
 });

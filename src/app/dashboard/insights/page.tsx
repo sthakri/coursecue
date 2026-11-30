@@ -2,7 +2,7 @@ import { readAllPages } from "@/lib/read-all-pages";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { analyzeProductiveWindows, decayedScore, isActiveSlot } from "@/lib/ml";
-import { formatLocalHour, getDefaultTimezone, getLocalDay } from "@/lib/time";
+import { formatLocalHour, coerceTimezone, getLocalDay } from "@/lib/time";
 import BehavioralInsightCard from "@/components/insights/BehavioralInsightCard";
 import ProductiveWindowsChart from "@/components/insights/ProductiveWindowsChart";
 import { CheckCircle2, AlertTriangle, Calendar, BookOpen, Clock, Activity } from "lucide-react";
@@ -47,7 +47,7 @@ export default async function InsightsPage() {
     supabase.from("courses").select("id, name, color").eq("user_id", userId).throwOnError(),
   ]);
 
-  const userTz = profile?.timezone ?? getDefaultTimezone();
+  const userTz = coerceTimezone(profile?.timezone);
   // Stored scores are all-time cumulative; decayedScore applies a 30-day
   // half-life so peak hour / heatmap / focus windows track current habits.
   const rows = (pwRows ?? []).map((r) => ({
@@ -139,7 +139,7 @@ export default async function InsightsPage() {
   return (
     <>
       <header className="border-b border-border bg-background sticky top-0 z-30 min-h-20">
-        <div className="pl-14 lg:pl-6 pr-5 py-5 min-h-20 flex items-center justify-between gap-4 max-w-7xl mx-auto">
+        <div className="pl-[4.5rem] lg:pl-6 pr-5 py-4 min-h-20 flex items-center justify-between gap-4 max-w-7xl mx-auto">
           <div className="flex items-center gap-2">
             <Activity size={18} className="text-info" />
             <h1 className="text-foreground font-semibold text-2xl sm:text-3xl">Insights & Analytics</h1>
@@ -154,7 +154,7 @@ export default async function InsightsPage() {
           <p className="mt-2 text-sm text-muted-foreground">Coursework and activity recorded in CourseCue. More activity helps reveal your study rhythm.</p>
         </section>
         {/* Top KPI strip: Real Assignment Performance */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 [&>div]:min-w-0 [&>div]:p-3 sm:[&>div]:p-5">
           <div className="rounded-sm bg-card border border-border p-5">
             <div className="flex items-center justify-between">
               <p className="text-muted-foreground text-xs font-semibold uppercase tracking-wider">Completion</p>

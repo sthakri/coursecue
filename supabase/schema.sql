@@ -21,6 +21,8 @@ create table if not exists public.profiles (
   id            uuid primary key references auth.users(id) on delete cascade,
   canvas_domain text,
   canvas_token  text,
+  canvas_connection_version uuid not null default gen_random_uuid(),
+  canvas_reconnect_required boolean not null default false,
   timezone      text default 'America/Chicago'
     constraint profiles_timezone_shape
     check (timezone is null or timezone ~ '^[A-Za-z][A-Za-z0-9_+\-/]{1,63}$'),

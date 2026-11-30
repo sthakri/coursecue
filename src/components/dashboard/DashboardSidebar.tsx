@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
@@ -10,12 +10,12 @@ import {
   Settings,
   MessageSquare,
   LogOut,
-  Zap,
   X,
   Menu,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import BrandMark from "@/components/BrandMark";
 import { createClient } from "@/lib/supabase/client";
 import { unsubscribePushDevice } from "@/lib/push";
 import { useRouter } from "next/navigation";
@@ -93,6 +93,8 @@ export default function DashboardSidebar({
   const [signingOut, setSigningOut] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const signOutTrigger = useRef<HTMLButtonElement | null>(null);
 
   function toggleCollapse() {
     const next = !collapsed;
@@ -118,32 +120,26 @@ export default function DashboardSidebar({
 
   return (
     <>
-      {/* ── Mobile hamburger ─────────────────────────────────────────────── */}
-      <button
-        type="button"
-        onClick={() => setMobileOpen(true)}
-        className="lg:hidden fixed top-3.5 left-4 z-50 w-10 h-10 rounded-sm bg-card border border-border flex items-center justify-center text-foreground hover:text-primary-hover"
-        aria-label="Open menu"
-      >
-        <Menu size={16} />
-      </button>
-
-      {/* ── Mobile drawer ────────────────────────────────────────────────── */}
       <Dialog.Root open={mobileOpen} onOpenChange={setMobileOpen}>
+        <Dialog.Trigger asChild>
+          <button ref={menuTrigger} type="button" className="lg:hidden fixed top-[1.125rem] left-4 z-50 h-11 w-11 rounded-sm bg-card border border-border flex items-center justify-center text-foreground hover:text-primary-hover" aria-label="Open menu">
+            <Menu size={18} aria-hidden="true" />
+          </button>
+        </Dialog.Trigger>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay/55" />
-          <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-50 flex w-64 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar shadow-lg">
+          <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={event => { if (showSignOutConfirm) event.preventDefault(); }} className="fixed inset-y-0 left-0 z-50 flex w-64 max-w-[85vw] flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar shadow-lg">
             <Dialog.Title className="sr-only">Navigation menu</Dialog.Title>
             <div className="flex items-center justify-between px-5 py-5 border-b border-sidebar-border">
               <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-primary/40 bg-primary-soft">
-                  <Zap size={14} className="text-primary" fill="currentColor" />
-                </div>
+                <BrandMark />
                 <span className="font-bold text-sidebar-foreground tracking-tight">CourseCue</span>
               </Link>
-              <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu" className="text-sidebar-muted hover:text-sidebar-muted bg-transparent">
-                <X size={18} />
-              </button>
+              <Dialog.Close asChild>
+                <button type="button" aria-label="Close menu" className="grid h-11 w-11 place-items-center rounded-sm text-sidebar-muted hover:bg-sidebar-accent">
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
             </div>
             <NavItems pathname={pathname} collapsed={false} onClick={() => setMobileOpen(false)} />
             <div className="border-t border-sidebar-border">
@@ -159,7 +155,7 @@ export default function DashboardSidebar({
                 </Link>
               )}
               <div className="p-3">
-                <button type="button" onClick={() => { setMobileOpen(false); setShowSignOutConfirm(true); }}
+                <button type="button" onClick={() => { signOutTrigger.current = menuTrigger.current; setMobileOpen(false); setShowSignOutConfirm(true); }}
                   className="w-full flex items-center gap-3 px-3 py-2.5 rounded-sm text-sm font-medium text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors bg-transparent border border-transparent">
                   <LogOut size={17} />
                   <span>Sign out</span>
@@ -180,7 +176,7 @@ export default function DashboardSidebar({
         {/* Logo */}
         <div className="flex justify-center px-2 py-6">
           <Link href="/dashboard" aria-label="CourseCue dashboard" title="CourseCue" className="text-sidebar-foreground">
-            <Zap size={30} fill="currentColor" aria-hidden="true" />
+            <BrandMark size={36} />
           </Link>
         </div>
 
@@ -210,7 +206,7 @@ export default function DashboardSidebar({
           <div className="p-2">
             <button
               type="button"
-              onClick={() => setShowSignOutConfirm(true)}
+              onClick={event => { signOutTrigger.current = event.currentTarget; setShowSignOutConfirm(true); }}
               aria-label="Sign out"
               className={[
                 "w-full flex flex-col items-center gap-1.5 px-2 py-3 rounded-sm text-xs font-medium text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors bg-transparent border border-transparent",
@@ -229,7 +225,7 @@ export default function DashboardSidebar({
       <Dialog.Root open={showSignOutConfirm} onOpenChange={open => { if (!signingOut) setShowSignOutConfirm(open); }}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[100] bg-overlay/55" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-[101] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-card p-6 shadow-lg">
+          <Dialog.Content onCloseAutoFocus={event => { event.preventDefault(); signOutTrigger.current?.focus(); }} className="fixed left-1/2 top-1/2 z-[101] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-card p-6 shadow-lg">
             <Dialog.Title className="mb-2 text-base font-semibold">Sign out</Dialog.Title>
             <Dialog.Description className="mb-6 text-sm text-muted-foreground">Sign out of this browser and stop its notifications? You can sign back in anytime.</Dialog.Description>
             <div className="flex items-center gap-3 justify-end">

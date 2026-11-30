@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { filterDailyOverdueNudge, filterNeverNudgedOverdue } from "@/lib/overdue-dedup";
+import { filterDailyOverdueNudge } from "@/lib/overdue-dedup";
 
 describe("filterDailyOverdueNudge — Section D daily overdue dedup", () => {
   const baseTime = new Date("2026-08-21T12:00:00Z");
@@ -53,10 +53,10 @@ describe("filterDailyOverdueNudge — Section D daily overdue dedup", () => {
     expect(filterDailyOverdueNudge([], [{ assignment_id: "nope" }], baseTime)).toEqual([]);
   });
 
-  it("supports filterNeverNudgedOverdue alias", () => {
+  it("treats a reminder without a timestamp as recent", () => {
     const assignments = [{ id: "a1" }, { id: "a2" }];
     const logs = [{ assignment_id: "a1" }];
-    const result = filterNeverNudgedOverdue(assignments, logs);
+    const result = filterDailyOverdueNudge(assignments, logs, baseTime);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("a2");
   });

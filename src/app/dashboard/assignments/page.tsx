@@ -27,7 +27,7 @@ export default async function AssignmentsPage() {
   const [assignments, { data: profile }] = await Promise.all([
     readAllPages((from, to) => supabase
       .from("assignments")
-      .select("id, title, due_at, updated_at, points_possible, html_url, canvas_assignment_id, course_id, is_completed, courses(name, color)")
+      .select("id, title, due_at, updated_at, points_possible, html_url, course_id, is_completed, courses(name, color)")
       .eq("user_id", userId)
       .is("dismissed_at", null)
       .or(`is_completed.eq.false,and(is_completed.eq.true,updated_at.gte.${completedCutoff.toISOString()})`)
@@ -55,7 +55,7 @@ export default async function AssignmentsPage() {
   return (
     <>
       <header className="border-b border-border bg-background sticky top-0 z-30 min-h-20">
-        <div className="pl-14 lg:pl-6 pr-5 py-5 min-h-20 flex items-center justify-between gap-4 max-w-7xl mx-auto">
+        <div className="pl-[4.5rem] lg:pl-6 pr-5 py-4 min-h-20 flex flex-wrap items-center justify-between gap-2 sm:gap-4 max-w-7xl mx-auto">
           <div className="flex items-center gap-3">
             <h1 className="text-foreground font-semibold text-2xl sm:text-3xl">Assignments</h1>
             {lastSynced && (

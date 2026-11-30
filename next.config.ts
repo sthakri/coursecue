@@ -22,7 +22,7 @@ const isDev = process.env.NODE_ENV === "development";
 export default withPWA({
   dest: "public",
   disable: isDev,
-  register: true,
+  register: false,
   skipWaiting: true,
   cacheStartUrl: false,
   dynamicStartUrl: false,

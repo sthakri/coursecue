@@ -13,9 +13,16 @@ export default async function OnboardingPage() {
 
   if (!user) redirect("/login");
 
+  const { data: profile } = await supabase.from("profiles")
+    .select("canvas_domain, onboarding_complete").eq("id", user.id).maybeSingle().throwOnError();
+
   return (
     <main className="min-h-screen bg-background flex flex-col items-center justify-center p-4">
-      <OnboardingWizard userEmail={user?.email} />
+      <OnboardingWizard
+        userEmail={user.email}
+        initialDomain={profile?.canvas_domain ?? ""}
+        reconnecting={profile?.onboarding_complete === true}
+      />
     </main>
   );
 }

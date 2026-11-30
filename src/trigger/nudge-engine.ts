@@ -5,10 +5,10 @@ import { createServerClient } from "@supabase/ssr"
 import { env } from "@/lib/env"
 import { generateProductiveWindowNudge } from "@/lib/nim"
 import { sendPushNotification } from "@/lib/webpush"
-import { getLocalHour, getLocalDay, getDefaultTimezone, formatClockTime, coerceTimezone } from "@/lib/time"
+import { getLocalHour, getLocalDay, getDefaultTimezone, coerceTimezone } from "@/lib/time"
 import {
   pickDeadlineThreshold,
-  formatRemaining,
+  formatAssignmentTitle,
   buildDeadlineMessage,
   type DeadlineType,
   type DeadlineThreshold,
@@ -17,9 +17,8 @@ import type { Database } from "@/database.types"
 import webpush from "web-push"
 import ws from "ws"
 
-import { filterDailyOverdueNudge, filterNeverNudgedOverdue, overdueReminderTtl, OVERDUE_REMINDER_WINDOW_MS } from "@/lib/overdue-dedup";
+import { filterDailyOverdueNudge, overdueReminderTtl, OVERDUE_REMINDER_WINDOW_MS } from "@/lib/overdue-dedup";
 import { isActiveSlot } from "@/lib/ml";
-export { filterDailyOverdueNudge, filterNeverNudgedOverdue };
 
 // Serial queue: the 15-min cron can otherwise overlap with a long-running
 // previous run (NIM timeouts are 30s each), and the claim-then-send dedup only
@@ -154,52 +153,38 @@ export const nudgeEngine = schedules.task({
           return
         }
 
-        // Fetch up to 5 upcoming incomplete assignments due within 14 days for workload context.
-        const { data: assignments, error: assignmentsError } = await serviceClient
+        // Only send a focus reminder when there is upcoming work in the planner.
+        const { data: nearest, error: assignmentsError } = await serviceClient
           .from("assignments")
-          .select("id, title, due_at, courses(name)")
+          .select("id")
           .eq("user_id", userId)
           .eq("is_completed", false)
           .is("dismissed_at", null)
           .gt("due_at", now.toISOString())
           .lt("due_at", fourteenDaysFromNow.toISOString())
           .order("due_at", { ascending: true })
-          .limit(5)
+          .limit(1)
+          .maybeSingle()
 
         if (assignmentsError) {
           console.error(`[nudge-engine] Section A uid=${userId} assignments query error:`, assignmentsError)
           return
         }
-        console.log(`[nudge-engine] Section A uid=${userId} upcoming assignments (14d window): ${assignments?.length ?? 0}`)
-        if (!assignments || assignments.length === 0) return
+        if (!nearest) return
 
-        const userTz = tzByUser.get(userId) ?? getDefaultTimezone()
-        const upcomingList = assignments.map((a) => ({
-          title: a.title,
-          courseName: (a.courses as { name: string } | null)?.name,
-          dueAt: a.due_at,
-        }))
-
-        console.log(`[nudge-engine] Section A uid=${userId} calling generateProductiveWindowNudge (${upcomingList.length} tasks)`)
-        const nudgeText = await generateProductiveWindowNudge({
-          upcomingAssignments: upcomingList,
-          totalPendingCount: assignments.length,
-          userTz,
-        })
+        const nudgeText = await generateProductiveWindowNudge()
 
         // Claim before send: upsert refreshes sent_at (the 20h/4h dedup window
         // reads it). A plain insert would silently fail on the unique index the
         // second time the same assignment is "nearest" → repeat-window spam.
-        const nearest = assignments[0]
         const claimRow = {
           user_id: userId,
-          assignment_id: nearest?.id ?? null,
+          assignment_id: nearest.id,
           nudge_type: "productive_window",
           sent_at: now.toISOString(),
         }
-        const { error: claimError } = nearest
-          ? await serviceClient.from("nudge_logs").upsert(claimRow, { onConflict: "user_id,assignment_id,nudge_type" })
-          : await serviceClient.from("nudge_logs").insert(claimRow) // NULL assignment_id: no conflict possible
+        const { error: claimError } = await serviceClient.from("nudge_logs")
+          .upsert(claimRow, { onConflict: "user_id,assignment_id,nudge_type" })
         if (claimError) {
           console.error(`[nudge-engine] Section A uid=${userId} claim failed — NOT sending:`, claimError.message)
           return
@@ -214,7 +199,7 @@ export const nudgeEngine = schedules.task({
           }
           try {
             if (!canNotify(pf, new Date())) break
-            await sendPushNotification(subscription, nudgeText, "Peak Focus Window ⚡", 60 * 60)
+            await sendPushNotification(subscription, nudgeText, "Time to study", 60 * 60)
             delivered = true
             console.log(`[nudge-engine] Section A uid=${userId} push accepted by service`)
           } catch (err: unknown) {
@@ -255,8 +240,7 @@ export const nudgeEngine = schedules.task({
     // ── Section B: Deadline Nudges ────────────────────────────────────────────
     // Catch-up buckets over remaining time: 1h (≤90m), 6h (≤7h), 12h (≤13h).
     // Each assignment gets exactly the bucket containing its remaining time,
-    // once. Wording is computed from the actual remaining time, not a static
-    // label, so "Due in ~5 Hours" means 5 hours — not "somewhere in 5–7h".
+    // once. The push body uses the local deadline, which stays accurate in transit.
 
     const thirteenHoursFromNow = new Date(now.getTime() + 13 * 3_600_000)
     let deadlineSent = 0
@@ -277,6 +261,7 @@ export const nudgeEngine = schedules.task({
           .gt("due_at", now.toISOString())
           .lte("due_at", thirteenHoursFromNow.toISOString())
           .order("due_at", { ascending: true })
+          .throwOnError()
 
         console.log(`[nudge-engine] Section B uid=${userId} assignments in 13h window: ${upcomingAssignments?.length ?? 0}`)
         if (!upcomingAssignments || upcomingAssignments.length === 0) return
@@ -337,22 +322,15 @@ export const nudgeEngine = schedules.task({
           const claimedList = list.filter(row => claimedIds.has(row.id))
           if (!claimedList.length) continue
           const earliest = claimedList[0] // query is ordered by due_at asc; bucket filter preserves order
-          const remainingMs = new Date(earliest.due_at!).getTime() - Date.now()
+          const deadline = new Date(earliest.due_at!)
+          const remainingMs = deadline.getTime() - Date.now()
           if (remainingMs <= 0 || !canNotify(pf, new Date())) {
             await serviceClient.from("nudge_logs").delete().eq("user_id", userId)
               .in("assignment_id", claimedList.map(a => a.id)).eq("nudge_type", threshold.type).eq("sent_at", now.toISOString())
             continue
           }
-          const remaining = formatRemaining(remainingMs)
-          const clockLabel = claimedList.length === 1
-            ? `(by ${formatClockTime(new Date(earliest.due_at!), tzByUser.get(userId) ?? getDefaultTimezone())})`
-            : undefined
-          const message = buildDeadlineMessage(
-            claimedList.map((a) => ({ title: a.title, dueAt: a.due_at })),
-            remaining,
-            clockLabel,
-          )
-          const notifTitle = `Due in ${remaining} ${threshold.icon}`
+          const message = buildDeadlineMessage(earliest.title, claimedList.length, deadline, tzByUser.get(userId) ?? getDefaultTimezone())
+          const notifTitle = claimedList.length === 1 ? "Assignment due soon" : "Assignments due soon"
 
           console.log(`[nudge-engine] Section B uid=${userId} sending ${threshold.type} deadline nudge for ${claimedList.length} assignment(s)`)
           let delivered = false
@@ -362,9 +340,8 @@ export const nudgeEngine = schedules.task({
               keys: { p256dh: sub.p256dh, auth: sub.auth },
             }
             try {
-              // Expire with the deadline itself — a "due in 1h" nudge held by
-              // the push service must not ping the student 20 hours late.
-              const ttl = Math.floor((new Date(earliest.due_at!).getTime() - Date.now()) / 1000)
+              // Expire with the deadline itself.
+              const ttl = Math.floor((deadline.getTime() - Date.now()) / 1000)
               if (ttl <= 0 || !canNotify(pf, new Date())) break
               await sendPushNotification(subscription, message, notifTitle, ttl, claimedList.length === 1 ? earliest.id : undefined)
               delivered = true
@@ -431,7 +408,7 @@ export const nudgeEngine = schedules.task({
         // happens AFTER the fetch, then we cap sends at 5.
         const { data: overdueAssignments, error: overdueError } = await serviceClient
           .from("assignments")
-          .select("id, title, due_at, courses(name)")
+          .select("id, title, due_at")
           .eq("user_id", userId)
           .eq("is_completed", false)
           .is("dismissed_at", null)
@@ -471,8 +448,7 @@ export const nudgeEngine = schedules.task({
         for (const a of toNudge) {
           const ttl = overdueReminderTtl(a.due_at, new Date())
           if (ttl === 0) continue
-          const title = a.title.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, 90)
-          const nudgeText = `${title} is overdue. Already done? Mark it complete in CourseCue, or dismiss it if you no longer need it. Reminders stop after 3 days.`
+          const nudgeText = `${formatAssignmentTitle(a.title)} is past due. Open your planner to review it.`
 
           // Claim today's slot first — see claim-before-send note above.
           const { error: claimError } = await serviceClient
@@ -482,7 +458,7 @@ export const nudgeEngine = schedules.task({
               { onConflict: "user_id,assignment_id,nudge_type" },
             )
           if (claimError) {
-            console.error(`[nudge-engine] Section D uid=${userId} claim failed for "${a.title}" — NOT sending:`, claimError.message)
+            console.error(`[nudge-engine] Section D uid=${userId} claim failed — NOT sending:`, claimError.message)
             continue
           }
 
@@ -521,6 +497,7 @@ export const nudgeEngine = schedules.task({
               .eq("user_id", userId)
               .eq("assignment_id", a.id)
               .eq("nudge_type", "overdue")
+              .eq("sent_at", now.toISOString())
             console.log(`[nudge-engine] Section D uid=${userId} released overdue claim (0 devices delivered)`)
           }
         }

@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { CheckCircle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { env } from "@/lib/env";
 import { disablePushNotifications, enablePushNotifications, getDeviceSubscription, pushErrorMessage, savePushSubscription, supportsPush } from "@/lib/push";
+import TestNotifButton from "./TestNotifButton";
 
 type PushState = "loading" | "idle" | "requesting" | "disabling" | "subscribed" | "denied" | "unsupported";
 
-export default function PushNotificationButton({ userId, allowDisable = false }: { userId: string; allowDisable?: boolean }) {
+export default function PushNotificationButton({ userId, showDeviceControls = false }: { userId: string; showDeviceControls?: boolean }) {
   const [state, setState] = useState<PushState>("loading");
   const requesting = useRef(false);
   const checkVersion = useRef(0);
@@ -75,14 +77,22 @@ export default function PushNotificationButton({ userId, allowDisable = false }:
     }
   }
 
-  if (state === "unsupported") return <div role="status" className="text-muted-foreground text-xs">Notifications unavailable in this browser</div>;
-  if (state === "denied") return <div role="status" className="text-muted-foreground text-xs">Notifications blocked — enable in device settings</div>;
+  if (state === "unsupported") return (
+    <div className="text-sm text-muted-foreground">
+      <p role="status">This browser can’t receive CourseCue notifications.</p>
+      {showDeviceControls && <Link href="/install" className="inline-flex min-h-11 items-center text-info underline">See installation and browser help</Link>}
+    </div>
+  );
+  if (state === "denied") return <p role="status" className="text-sm text-muted-foreground">Notifications are blocked. Allow CourseCue in your browser or device settings.</p>;
   if (state === "subscribed") return (
-    <div className="flex flex-wrap items-center gap-3">
-    <span role="status" className="flex items-center gap-1.5 text-success text-sm font-medium">
-      <CheckCircle size={15} aria-hidden="true" /> Nudges enabled
-    </span>
-    {allowDisable && <button type="button" onClick={handleDisable} className="min-h-11 rounded-sm border border-input px-3 text-sm text-foreground hover:bg-muted">Disable on this device</button>}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span role="status" className="flex items-center gap-1.5 text-success text-sm font-medium">
+          <CheckCircle size={15} aria-hidden="true" /> Nudges enabled on this device
+        </span>
+        {showDeviceControls && <button type="button" onClick={handleDisable} className="min-h-11 rounded-sm border border-input px-3 text-sm text-foreground hover:bg-muted">Disable on this device</button>}
+      </div>
+      {showDeviceControls && <TestNotifButton />}
     </div>
   );
 
@@ -92,7 +102,7 @@ export default function PushNotificationButton({ userId, allowDisable = false }:
       type="button"
       disabled={busy}
       aria-busy={busy}
-      className="bg-card hover:bg-surface-subtle border border-border text-muted-foreground hover:text-foreground rounded-sm h-9 shadow-none text-sm font-medium"
+      className="bg-card hover:bg-surface-subtle border border-border text-muted-foreground hover:text-foreground rounded-sm min-h-11 shadow-none text-sm font-medium"
       onClick={handleClick}
     >
       {busy && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}

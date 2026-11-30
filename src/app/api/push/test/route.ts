@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json({ error: "Your session expired. Sign in again to send a test." }, { status: 401 });
   }
 
   const userId = user.id;
@@ -92,6 +92,6 @@ export async function POST(req: NextRequest) {
         { status: 410 }
       );
     }
-    return NextResponse.json({ error: "Push service unreachable — try again later" }, { status: 502 });
+    return NextResponse.json({ error: "Could not reach the notification service. Try again later." }, { status: 502 });
   }
 }

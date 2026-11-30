@@ -35,7 +35,13 @@ export function coerceTimezone(tz: string | null | undefined): string {
 }
 
 export function getLocalDate(date: Date, tz: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(date);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find(part => part.type === "year")?.value;
+  const month = parts.find(part => part.type === "month")?.value;
+  const day = parts.find(part => part.type === "day")?.value;
+  return `${year}-${month}-${day}`;
 }
 
 export function getLocalHour(date: Date, tz: string): number {
@@ -55,15 +61,6 @@ export function getLocalDay(date: Date, tz: string): number {
   return DAY_NAMES[parts.find((p) => p.type === "weekday")?.value ?? "Sun"] ?? 0;
 }
 
-/** "6:30 PM" — clock time of an absolute instant in the user's timezone. */
-export function formatClockTime(instant: Date, tz: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(instant);
-}
-
 /** "2 PM" — a bare hour-of-day, timezone-agnostic. Used for aggregate labels
  *  (peak hour, focus blocks) that span many dates; appending a tz abbreviation
  *  would take TODAY's DST state, which is wrong for half the year. */
@@ -76,15 +73,8 @@ export function formatLocalHour(hour: number, tz?: string): string {
 }
 
 export function getDayRange(date: Date, tz: string, days: number): string[] {
-  // Step local CALENDAR days, not 24h chunks — on the 25-hour fall-back DST
-  // day, plain +86400000 can emit the same local date twice (double-counting
-  // that day in the 3-day stress windows).
-  const result: string[] = [];
-  let cursor = new Date(date);
-  while (result.length < days) {
-    const key = getLocalDate(cursor, tz);
-    if (result[result.length - 1] !== key) result.push(key);
-    cursor = new Date(cursor.getTime() + 86_400_000);
-  }
-  return result;
+  const start = Date.parse(`${getLocalDate(date, tz)}T00:00:00Z`);
+  return Array.from({ length: days }, (_, offset) =>
+    new Date(start + offset * 86_400_000).toISOString().slice(0, 10),
+  );
 }

@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json({ error: "Your session expired. Sign in and try again." }, { status: 401 });
   }
 
   const userId = user.id;
@@ -74,6 +74,6 @@ export async function POST(req: NextRequest) {
       { status: 401 }
     );
   }
-  const status = result.reason === "db_error" ? 500 : 400;
+  const status = { db_error: 500, canvas_error: 502, connection_changed: 409, not_connected: 400 }[result.reason];
   return NextResponse.json({ success: false, error: result.message }, { status });
 }

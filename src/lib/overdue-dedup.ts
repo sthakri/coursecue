@@ -33,6 +33,3 @@ export function filterDailyOverdueNudge<
   );
   return assignments.filter((a) => !recentlyNudged.has(a.id));
 }
-
-/** Backward-compatible alias for existing imports */
-export const filterNeverNudgedOverdue = filterDailyOverdueNudge;

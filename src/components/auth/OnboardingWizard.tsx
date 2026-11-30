@@ -1,29 +1,23 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, CheckCircle, LogOut, Zap } from "lucide-react";
+import { Eye, EyeOff, CheckCircle, LogOut } from "lucide-react";
 import { toast } from "sonner";
+import BrandMark from "@/components/BrandMark";
 import { createClient } from "@/lib/supabase/client";
 import { env } from "@/lib/env";
 import { enablePushNotifications, pushErrorMessage, unsubscribePushDevice } from "@/lib/push";
 
-async function encryptToken(plaintext: string): Promise<string> {
-  const res = await fetch("/api/canvas/encrypt", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ plaintext }),
-  });
-  const data: { ciphertext?: string; error?: string } = await res.json();
-  if (!res.ok || !data.ciphertext) throw new Error(data.error ?? "Encryption failed");
-  return data.ciphertext;
-}
-
-export default function OnboardingWizard({ userEmail }: { userEmail?: string }) {
+export default function OnboardingWizard({ userEmail, initialDomain, reconnecting }: {
+  userEmail?: string;
+  initialDomain: string;
+  reconnecting: boolean;
+}) {
   const router = useRouter();
   const [step, setStep] = useState(1);
-  const [domain, setDomain] = useState("");
+  const [domain, setDomain] = useState(initialDomain);
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -38,22 +32,30 @@ export default function OnboardingWizard({ userEmail }: { userEmail?: string }) 
     router.push("/");
   }
 
-  async function handleTestConnection() {
+  async function handleConnect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError("");
     try {
-      const { data: { user } } = await createClient().auth.getUser();
-      if (!user) { setError("You must be logged in to connect Canvas."); return; }
-      const res = await fetch("/api/canvas/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, domain }) });
-      const result: { success: boolean; courseCount: number; error?: string } = await res.json();
-      if (!result.success) {
-        setError(result.error ?? "Connection failed");
+      const res = await fetch("/api/canvas/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, domain, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      });
+      const result: { success?: boolean; courseCount?: number; domain?: string; reconnecting?: boolean; error?: string } = await res.json();
+      if (!res.ok || !result.success) {
+        setError(result.error ?? "Could not connect to Canvas. Try again.");
         return;
       }
-      const encrypted = await encryptToken(token);
-      const { error: upsertError } = await createClient().from("profiles").upsert({ id: user.id, canvas_domain: domain, canvas_token: encrypted, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-      if (upsertError) { setError("Connection works, but saving it failed — please try again."); return; }
-      setCourseCount(result.courseCount);
+      setToken("");
+      setShowToken(false);
+      if (result.reconnecting) {
+        window.location.replace("/dashboard");
+        return;
+      }
+      setDomain(result.domain ?? domain);
+      setCourseCount(result.courseCount ?? 0);
       setStep(2);
     } catch {
       setError("We couldn't connect to Canvas. Check your connection, domain, and token, then try again.");
@@ -112,9 +114,7 @@ export default function OnboardingWizard({ userEmail }: { userEmail?: string }) 
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <Link href="/" className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-sm border border-primary/40 bg-primary-soft">
-            <Zap size={13} className="text-primary" fill="currentColor" />
-          </div>
+          <BrandMark size={28} />
           <span className="font-bold text-foreground tracking-tight">CourseCue</span>
         </Link>
         <div className="flex items-center gap-3">
@@ -125,40 +125,45 @@ export default function OnboardingWizard({ userEmail }: { userEmail?: string }) 
         </div>
       </div>
 
-      {/* Progress dots */}
-      <div className="flex gap-2 justify-center mb-8">
-        {[1, 2, 3, 4].map((n) => (
-          <div key={n} className={`h-1.5 rounded-full transition-all duration-300 ${n === step ? "bg-primary w-6" : n < step ? "bg-primary-soft w-3" : "bg-muted w-3"}`} />
-        ))}
-      </div>
+      {reconnecting ? null : (
+        <div className="mb-8 flex justify-center gap-2">
+          <span className="sr-only">Step {step} of 4</span>
+          {[1, 2, 3, 4].map((n) => (
+            <div aria-hidden="true" key={n} className={`h-1.5 rounded-full ${n === step ? "bg-primary w-6" : n < step ? "bg-primary-soft w-3" : "bg-muted w-3"}`} />
+          ))}
+        </div>
+      )}
 
       {/* Step 1 */}
       {step === 1 && (
-        <div className="space-y-5">
+        <form className="space-y-5" onSubmit={handleConnect}>
           <div>
-            <h1 className="text-foreground font-bold text-2xl">Connect Canvas</h1>
-            <p className="text-muted-foreground text-sm mt-1">Link your Canvas account to get started.</p>
+            <h1 className="text-foreground font-bold text-2xl">{reconnecting ? "Reconnect Canvas" : "Connect Canvas"}</h1>
+            <p className="text-muted-foreground text-sm mt-1">
+              {reconnecting ? "Add a new access token to resume updates. Your saved coursework and notification settings stay in place." : "Connect your school’s Canvas to bring your coursework into CourseCue."}
+            </p>
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="domain" className="text-body text-sm block">Canvas Domain</label>
-            <input id="domain" type="text" placeholder="yourschool.instructure.com" value={domain} onChange={(e) => setDomain(e.target.value)} className={inputCls} />
+            <label htmlFor="domain" className="text-body text-sm block">Canvas domain</label>
+            <input id="domain" type="text" autoCapitalize="none" spellCheck={false} placeholder="yourschool.instructure.com" value={domain} onChange={(e) => setDomain(e.target.value)} className={inputCls} required />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="token" className="text-body text-sm block">Personal Access Token</label>
+            <label htmlFor="token" className="text-body text-sm block">Personal access token</label>
             <div className="relative">
-              <input id="token" type={showToken ? "text" : "password"} placeholder="••••••••••••••••" value={token} onChange={(e) => setToken(e.target.value)} className={`${inputCls} pr-12`} />
-              <button type="button" onClick={() => setShowToken(!showToken)} aria-label={showToken ? "Hide access token" : "Show access token"} className="absolute inset-y-0 right-0 px-3 flex items-center text-muted-foreground hover:text-primary-hover">
+              <input id="token" type={showToken ? "text" : "password"} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby="canvas-token-help" value={token} onChange={(e) => setToken(e.target.value)} className={`${inputCls} pr-12`} required />
+              <button type="button" onClick={() => setShowToken(!showToken)} aria-label={showToken ? "Hide access token" : "Show access token"} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground hover:text-primary-hover">
                 {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <p className="text-muted-foreground text-xs">Canvas → Account → Settings → New Access Token</p>
+            <p id="canvas-token-help" className="text-muted-foreground text-xs">In Canvas, open <strong>Account</strong>, then <strong>Settings</strong>, and choose <strong>New Access Token</strong>. Copy the token into this field.</p>
           </div>
-          <button type="button" onClick={handleTestConnection} disabled={loading || !domain || !token}
+          <button type="submit" disabled={loading || !domain.trim() || !token.trim()} aria-busy={loading}
             className="w-full rounded-sm bg-primary hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm py-3 transition-colors shadow-none min-h-11">
-            {loading ? "Testing…" : "Test Connection →"}
+            {loading ? "Checking Canvas…" : reconnecting ? "Save new access token" : "Connect Canvas"}
           </button>
-          {error && <p className="text-danger text-sm">{error}</p>}
-        </div>
+          {error && <p role="alert" className="text-danger text-sm">{error}</p>}
+          {reconnecting && <Link className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline hover:text-foreground" href="/dashboard/settings">Back to settings</Link>}
+        </form>
       )}
 
       {/* Step 2 */}
@@ -166,7 +171,7 @@ export default function OnboardingWizard({ userEmail }: { userEmail?: string }) 
         <div className="space-y-5 text-center">
           <CheckCircle className="text-success w-12 h-12 mx-auto" />
           <div>
-            <p className="text-foreground font-bold text-xl">Connected to {domain}</p>
+            <h1 className="text-foreground font-bold text-xl break-all">Connected to {domain}</h1>
             <p className="text-muted-foreground text-sm mt-1">Found {courseCount} course{courseCount !== 1 ? "s" : ""}</p>
           </div>
           <div className="flex gap-3">
@@ -194,7 +199,7 @@ export default function OnboardingWizard({ userEmail }: { userEmail?: string }) 
       {/* Step 4 */}
       {step === 4 && (
         <div className="space-y-5 text-center">
-          <div className="text-4xl mb-2">🎉</div>
+          <CheckCircle aria-hidden="true" className="mx-auto h-12 w-12 text-success" />
           <div>
             <h1 className="text-foreground font-bold text-2xl">You&apos;re all set!</h1>
             <p className="text-muted-foreground text-sm mt-1">Your Canvas assignments will sync when you open the dashboard.</p>

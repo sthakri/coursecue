@@ -17,9 +17,14 @@ export const timezoneSchema = z
     { message: "Not a valid IANA timezone" },
   );
 
-export const canvasTestSchema = z.object({
-  token: z.string().min(1).max(512),
-  domain: z.string().min(1).max(253),
+export const canvasConnectionSchema = z.object({
+  token: z.string().trim().min(1).max(512),
+  domain: z.string().trim().toLowerCase().max(2048).transform(value => {
+    if (!value.startsWith("https://")) return value;
+    const url = URL.parse(value);
+    return url && !url.username && !url.password && !url.port ? url.hostname : value;
+  }).pipe(z.string().min(1).max(253)),
+  timezone: timezoneSchema,
 });
 
 // Only browser-vendor push services may receive server-side push requests.
@@ -28,7 +33,9 @@ export const canvasTestSchema = z.object({
 // https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers
 // https://mozilla-services.github.io/autopush-rs/
 // https://learn.microsoft.com/en-us/windows/apps/develop/notifications/push-notifications/firewall-allowlist-config
-export const pushEndpointSchema = z.string().url().max(2048).refine((endpoint) => {
+export const pushEndpointSchema = z.string().max(2048).refine((endpoint) => {
+  // Validate the original string. Zod's URL parser removes tabs and newlines.
+  if (/[\s\p{Cc}\\]/u.test(endpoint)) return false;
   try {
     const url = new URL(endpoint);
     if (url.protocol !== "https:" || url.username || url.password ||
@@ -54,11 +61,6 @@ export const pushSubscribeSchema = z.object({
 export const pushTestSchema = z.object({
   endpoint: pushEndpointSchema,
   silent: z.boolean().default(false),
-});
-
-export const nudgeTestQuerySchema = z.object({
-  userId: z.string().uuid(),
-  type: z.enum(["productive_window", "12h", "6h", "1h", "overdue"]).default("productive_window"),
 });
 
 export const dismissAssignmentSchema = z.object({

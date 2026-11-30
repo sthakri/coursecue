@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
+import { dashboardReturnPath } from "@/lib/auth-redirect";
 
 // /auth/callback MUST be public: email-confirmation and password-reset links
 // hit it precisely when the user has NO session. Gating it previously made
@@ -56,13 +57,14 @@ export async function proxy(request: NextRequest) {
   }
 
   if (!user && !isPublicPath(pathname) && !pathname.startsWith("/api") && !pathname.startsWith("/_next")) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/login";
+    const redirectUrl = new URL("/login", request.url);
+    const returnPath = dashboardReturnPath(`${pathname}${request.nextUrl.search}`);
+    if (returnPath !== "/dashboard") redirectUrl.searchParams.set("next", returnPath);
     return redirectWithCookies(redirectUrl);
   }
 
   if (user && pathname === "/login") {
-    return redirectWithCookies(new URL("/dashboard", request.url));
+    return redirectWithCookies(new URL(dashboardReturnPath(request.nextUrl.searchParams.get("next") ?? undefined), request.url));
   }
 
   return supabaseResponse;

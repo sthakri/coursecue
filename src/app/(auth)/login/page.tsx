@@ -1,36 +1,40 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, Zap } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
+import BrandMark from "@/components/BrandMark";
 import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { authErrorMessage } from "@/lib/auth-errors";
+import { dashboardReturnPath } from "@/lib/auth-redirect";
 import AuthBrandPanel from "@/components/auth/AuthBrandPanel";
 
 type Mode = "signin" | "signup" | "reset";
 
-export default function LoginPage() {
+export default function LoginPage({ searchParams }: {
+  searchParams: Promise<{ error?: string | string[]; next?: string | string[] }>;
+}) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  // Initial value reads the URL once — /auth/callback sends expired/reused
-  // email links (confirm & reset) here as /login?error=link-expired.
-  const [error, setError] = useState(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("error") === "link-expired"
-      ? "That link has expired or was already used — request a new one."
-      : ""
-  );
+  const params = use(searchParams);
+  const linkExpired = params.error === "link-expired";
+  const [error, setError] = useState(linkExpired
+    ? "That link has expired or was already used. Try signing in. If your email is still unconfirmed, sign up again to request a new link."
+    : "");
+  const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setStatus("");
     setLoading(true);
     try {
       const supabase = createClient();
@@ -53,7 +57,11 @@ export default function LoginPage() {
       const result =
         mode === "signin"
           ? await supabase.auth.signInWithPassword({ email, password })
-          : await supabase.auth.signUp({ email, password });
+          : await supabase.auth.signUp({
+              email,
+              password,
+              options: { emailRedirectTo: new URL("/auth/callback", window.location.origin).href },
+            });
 
       const { error: authError } = result;
 
@@ -62,33 +70,11 @@ export default function LoginPage() {
         return;
       }
 
-      if (mode === "signup") {
-        const { data } = result;
-        if (data?.session) {
-          router.push("/onboarding");
-        } else {
-          setError("Check your email for a confirmation link before signing in.");
-        }
+      if (mode === "signup" && !result.data.session) {
+        setStatus("Check your email for a confirmation link before signing in.");
       } else {
-        const supabase = createClient();
-        const {
-          data: { user: signedInUser },
-        } = await supabase.auth.getUser();
-        const { data: profile, error: profileError } = signedInUser
-          ? await supabase
-              .from("profiles")
-              .select("onboarding_complete, canvas_token")
-              .eq("id", signedInUser.id)
-              .maybeSingle()
-          : { data: null, error: null };
-
-        if (profileError) { setError("Signed in, but your profile could not load. Please try again."); return; }
-
-        if (profile?.onboarding_complete && profile?.canvas_token) {
-          router.push("/dashboard");
-        } else {
-          router.push("/onboarding");
-        }
+        // The dashboard's server gate routes first-time users to onboarding.
+        router.replace(dashboardReturnPath(params.next));
       }
     } catch (error) {
       setError(authErrorMessage(error, mode));
@@ -109,9 +95,7 @@ export default function LoginPage() {
         {/* Logo */}
         <div className="w-full max-w-sm mb-8">
           <Link href="/" className="inline-flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-primary/40 bg-primary-soft shadow-none">
-              <Zap size={14} className="text-primary" fill="currentColor" />
-            </div>
+            <BrandMark />
             <span className="font-bold text-lg text-foreground tracking-tight">CourseCue</span>
           </Link>
         </div>
@@ -136,6 +120,7 @@ export default function LoginPage() {
               <Input
                 id="email"
                 type="email"
+                autoComplete="email"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -151,7 +136,7 @@ export default function LoginPage() {
                   {mode === "signin" && (
                     <button
                       type="button"
-                      onClick={() => { setMode("reset"); setError(""); }}
+                      onClick={() => { setMode("reset"); setError(""); setStatus(""); }}
                       className="text-info text-xs hover:text-info-hover transition-colors bg-transparent"
                     >
                       Forgot password?
@@ -189,6 +174,7 @@ export default function LoginPage() {
                 {error}
               </p>
             )}
+            {status && <p role="status" className="rounded-sm border border-info/20 bg-info-soft px-4 py-3 text-sm text-info">{status}</p>}
 
             <Button
               type="submit"
@@ -204,7 +190,7 @@ export default function LoginPage() {
             {mode === "signin" ? "Don't have an account? " : mode === "signup" ? "Already have an account? " : "Remembered it? "}
             <button
               type="button"
-              onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); }}
+              onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setError(""); setStatus(""); }}
               className="text-info hover:text-info-hover font-medium transition-colors bg-transparent"
             >
               {mode === "signin" ? "Sign up" : "Sign in"}
