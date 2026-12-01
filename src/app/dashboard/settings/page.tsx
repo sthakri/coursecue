@@ -1,12 +1,10 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import SettingsForm from "@/components/settings/SettingsForm";
-import TestNotifButton from "@/components/push/TestNotifButton";
 import PushNotificationButton from "@/components/push/PushNotificationButton";
 import { saveNotificationSettings, pauseNotificationsAction } from "@/app/actions";
 import { FALLBACK_TIMEZONE } from "@/lib/time";
 import Link from "next/link";
-import { ExternalLink } from "lucide-react";
 
 export const metadata = { title: "Settings — CourseCue" };
 
@@ -17,35 +15,33 @@ export default async function SettingsPage() {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("canvas_token, canvas_domain, quiet_hours_start, quiet_hours_end, nudge_frequency, stress_threshold, nudge_paused_until, timezone")
+    .select("canvas_token, canvas_domain, canvas_reconnect_required, quiet_hours_start, quiet_hours_end, nudge_frequency, stress_threshold, nudge_paused_until, timezone")
     .eq("id", user.id)
     .single().throwOnError();
 
   return (
     <>
       <header className="border-b border-border bg-background sticky top-0 z-30 min-h-20">
-        <div className="pl-14 lg:pl-6 pr-5 py-5 min-h-20 flex items-center justify-between gap-4 max-w-7xl mx-auto">
+        <div className="pl-[4.5rem] lg:pl-6 pr-5 py-4 min-h-20 flex items-center justify-between gap-4 max-w-7xl mx-auto">
           <h1 className="text-foreground font-semibold text-2xl sm:text-3xl">Settings</h1>
         </div>
       </header>
 
       <main className="flex-1 px-5 py-6 sm:px-6 sm:py-7 max-w-2xl w-full mx-auto">
-        <div className="mb-6 border-b border-border pb-5">
-          <h2 className="text-2xl font-semibold">Notification preferences</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Choose when to hear from CourseCue and keep your Canvas connection current.</p>
-        </div>
         <div className="flex flex-col gap-5">
           {/* Canvas Connection */}
           <section className="rounded-sm bg-card border border-border p-5 sm:p-6">
-            <h2 className="text-foreground font-semibold text-lg mb-4">Canvas Connection</h2>
+            <h2 className="text-foreground font-semibold text-lg mb-4">Canvas connection</h2>
             {profile?.canvas_token && profile?.canvas_domain ? (
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
-                  <p className="text-foreground text-sm font-medium">Connected to {profile.canvas_domain}</p>
-                  <p className="text-muted-foreground text-xs mt-0.5">Token saved · reconnect to update</p>
+                  <p className="text-foreground text-sm font-medium break-all">{profile.canvas_domain}</p>
+                  <p className={profile.canvas_reconnect_required ? "text-danger text-sm mt-1" : "text-muted-foreground text-sm mt-1"}>
+                    {profile.canvas_reconnect_required ? "A new access token is needed to resume sync." : "Access token saved. CourseCue checks it during each sync."}
+                  </p>
                 </div>
-                <Link href="/onboarding" className="flex items-center gap-1.5 text-sm font-medium text-info hover:text-info-hover transition-colors">
-                  Reconnect <ExternalLink size={12} />
+                <Link href="/onboarding" className="inline-flex min-h-11 items-center rounded-sm border border-input bg-secondary px-3 text-sm font-medium text-foreground hover:bg-muted transition-colors">
+                  {profile.canvas_reconnect_required ? "Reconnect Canvas" : "Replace access token"}
                 </Link>
               </div>
             ) : (
@@ -61,11 +57,8 @@ export default async function SettingsPage() {
           {/* Push Notifications */}
           <section className="rounded-sm bg-card border border-border p-5 sm:p-6">
             <h2 className="text-foreground font-semibold text-lg mb-4">Push Notifications</h2>
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <PushNotificationButton userId={user.id} allowDisable />
-              <TestNotifButton />
-            </div>
-            <p className="mt-4 text-sm text-muted-foreground">Quiet hours and pause stop scheduled nudges on every device. A test notification is sent immediately. Sound, vibration, and Focus or Do Not Disturb are controlled by your device; CourseCue cannot force an audible alert.</p>
+            <PushNotificationButton userId={user.id} showDeviceControls />
+            <p className="mt-4 text-sm text-muted-foreground">Enable nudges separately on each device. Quiet hours and pauses apply to scheduled reminders across devices. Tests are sent immediately, and your device controls sound and vibration.</p>
           </section>
 
           <section className="rounded-sm border border-border bg-card p-5 sm:p-6">

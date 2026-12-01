@@ -1,6 +1,5 @@
 vi.mock("@/lib/canvas-request", () => ({ canvasRequest: (...args: unknown[]) => fetch(...args as Parameters<typeof fetch>) }));
 import { afterEach, describe, expect, it, vi } from "vitest";
-vi.mock("dns", () => ({ promises: { lookup: vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]) } }));
 import { testCanvasConnection } from "@/lib/canvas";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -16,5 +15,9 @@ describe("Canvas connection error messages", () => {
   it("keeps network internals out of the error message", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connect ECONNRESET internal-host"); }));
     expect((await testCanvasConnection("test-token", "school.instructure.com")).error).toBe("We couldn't connect to Canvas. Check your Canvas domain and connection, then try again.");
+  });
+  it("rejects an unexpected success response before saving credentials", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "unexpected" })));
+    expect(await testCanvasConnection("test-token", "school.instructure.com")).toMatchObject({ success: false });
   });
 });

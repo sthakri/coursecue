@@ -1,6 +1,6 @@
 import { readAllPages } from "@/lib/read-all-pages"
 import { canNotify } from "@/lib/notification-preferences"
-import { queue, schedules } from "@trigger.dev/sdk/v3"
+import { queue, schedules } from "@trigger.dev/sdk"
 import { createServerClient } from "@supabase/ssr"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { env } from "@/lib/env"
@@ -76,9 +76,8 @@ export const canvasSync = schedules.task({
   },
 })
 
-// A dead Canvas token silently stops ALL nudges until the user happens to
-// open the app. One push per 72h tells them to reconnect; claim-before-send
-// via nudge_logs, same pattern as the nudge engine.
+// Remind the user to reconnect so future assignment changes can sync.
+// Claim before sending to limit successful alerts to one per 72 hours.
 const TOKEN_EXPIRED_RENOTIFY_MS = 72 * 60 * 60 * 1000
 
 export async function notifyTokenExpired(
@@ -87,9 +86,9 @@ export async function notifyTokenExpired(
 ): Promise<void> {
   if (env.NUDGE_ENABLED !== "true") return
   const { data: profile } = await serviceClient.from("profiles")
-    .select("timezone, quiet_hours_start, quiet_hours_end, nudge_paused_until")
+    .select("canvas_reconnect_required, timezone, quiet_hours_start, quiet_hours_end, nudge_paused_until")
     .eq("id", userId).single().throwOnError()
-  if (!canNotify(profile, new Date())) return
+  if (!profile?.canvas_reconnect_required || !canNotify(profile, new Date())) return
   const since = new Date(Date.now() - TOKEN_EXPIRED_RENOTIFY_MS).toISOString()
   const { data: recent } = await serviceClient
     .from("nudge_logs")
@@ -105,7 +104,7 @@ export async function notifyTokenExpired(
   const { data: subs } = await serviceClient
     .from("push_subscriptions")
     .select("endpoint, p256dh, auth")
-    .eq("user_id", userId)
+    .eq("user_id", userId).throwOnError()
 
   if (!subs || subs.length === 0) return
 
@@ -132,8 +131,12 @@ export async function notifyTokenExpired(
     try {
       await sendPushNotification(
         subscription,
-        "CourseCue can't reach Canvas. Open the app to reconnect your Canvas token.",
-        "Canvas Disconnected ⚠️",
+        "Add a new Canvas access token to resume assignment updates.",
+        "Reconnect Canvas",
+        undefined,
+        undefined,
+        undefined,
+        "canvas-reconnect",
       )
       delivered = true
     } catch (err: unknown) {

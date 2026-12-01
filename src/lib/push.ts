@@ -73,10 +73,14 @@ export async function getDeviceSubscription(): Promise<PushSubscription | null> 
   })(), "Checking notifications timed out. Please try again.");
 }
 
+export function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
+  return navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+}
+
 async function getActiveRegistration(): Promise<ServiceWorkerRegistration> {
   return withPushTimeout((async () => {
     let registration = await navigator.serviceWorker.getRegistration("/") ??
-      await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+      await registerServiceWorker();
     if (registration.active?.state !== "activated") {
       registration = await navigator.serviceWorker.ready;
     }

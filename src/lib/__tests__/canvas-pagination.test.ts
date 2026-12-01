@@ -1,6 +1,6 @@
 vi.mock("@/lib/canvas-request", () => ({ canvasRequest: (...args: unknown[]) => fetch(...args as Parameters<typeof fetch>) }));
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { fetchAllPages, getCanvasAssignments } from "@/lib/canvas";
+import { CanvasAuthError, fetchAllPages, getCanvasAssignments } from "@/lib/canvas";
 
 const HOST = "https://school.instructure.com";
 
@@ -11,6 +11,33 @@ it("keeps planner coursework when a listed course forbids its assignments endpoi
   const result = await getCanvasAssignments("tok", "school.instructure.com", [{ id: 1, name: "Restricted course" }]);
   expect(result).toHaveLength(1);
   expect(result[0].title).toBe("Visible exam");
+});
+
+it("keeps planner coursework when Canvas rejects a course request but accepts the token on the user's profile", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(page([
+      { course_id: 1, plannable_type: "assignment", plannable_id: 91, plannable: { title: "Visible exam" } },
+    ]))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ id: 7 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(getCanvasAssignments("tok", "school.instructure.com", [{ id: 1, name: "Restricted course" }]))
+    .resolves.toMatchObject([{ title: "Visible exam" }]);
+  expect(fetchMock).toHaveBeenLastCalledWith(`${HOST}/api/v1/users/self/profile`, "tok");
+});
+
+it.each([true, false])("confirms a rejected token with an auth header or profile request (header: %s)", async hasHeader => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(null, {
+      status: 401,
+      headers: hasHeader ? { "WWW-Authenticate": "Bearer" } : undefined,
+    }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchAllPages("tok", "school.instructure.com", `${HOST}/api/v1/courses`)).rejects.toBeInstanceOf(CanvasAuthError);
+  expect(fetchMock).toHaveBeenCalledTimes(hasHeader ? 1 : 2);
 });
 
 it("imports undated quizzes and assignments with submission status and skips unpublished work", async () => {

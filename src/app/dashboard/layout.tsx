@@ -21,7 +21,7 @@ export default async function DashboardLayout({
   // sees an empty dashboard with no way forward. Send them through the wizard.
   const { data: profile } = await supabase
     .from("profiles")
-    .select("onboarding_complete, canvas_token")
+    .select("onboarding_complete, canvas_token, canvas_reconnect_required")
     .eq("id", user.id)
     .maybeSingle().throwOnError();
   if (!profile?.onboarding_complete || !profile?.canvas_token) redirect("/onboarding");
@@ -32,8 +32,8 @@ export default async function DashboardLayout({
     <div className="bg-background min-h-screen flex">
       <DashboardSidebar email={user.email ?? ""} initial={initial} />
       <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
-        <TokenExpiredBanner />
-        <AutoSync />
+        {profile.canvas_reconnect_required && <TokenExpiredBanner />}
+        <AutoSync reconnectRequired={profile.canvas_reconnect_required} />
         <ProductiveWindowTracker />
         {children}
       </div>

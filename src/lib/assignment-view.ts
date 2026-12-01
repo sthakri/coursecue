@@ -2,7 +2,7 @@ import { getLocalDate } from "@/lib/time";
 
 export type PlannerAssignment = {
   id: string; title: string; due_at: string | null; updated_at: string;
-  is_completed: boolean; course_id: string; canvas_assignment_id: number;
+  is_completed: boolean; course_id: string;
   points_possible: number | null; html_url?: string | null; courses: { name: string; color: string } | null;
 };
 export const ASSIGNMENT_FILTERS = {

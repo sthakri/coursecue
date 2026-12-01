@@ -7,7 +7,7 @@ import {
   CanvasAuthError,
 } from "@/lib/canvas";
 import { decryptOrRaw } from "@/lib/crypto";
-import { Database, TablesInsert } from "@/database.types";
+import { Database, TablesInsert, TablesUpdate } from "@/database.types";
 
 export type CanvasSyncResult =
   | { ok: true; synced: number }
@@ -17,10 +17,15 @@ export type CanvasSyncResult =
         | "not_connected"
         | "decrypt_failed"
         | "token_expired"
+        | "connection_changed"
         | "canvas_error"
         | "db_error";
       message: string;
     };
+
+const CONNECTION_CHANGED = {
+  ok: false, reason: "connection_changed", message: "Your Canvas connection was updated. Try syncing again.",
+} as const;
 
 type ExistingRow = {
   id: string;
@@ -115,7 +120,7 @@ export async function syncUserCanvas(
   // Read Canvas credentials from DB — never from request body.
   const { data: profile, error: profileError } = await serviceClient
     .from("profiles")
-    .select("canvas_token, canvas_domain")
+    .select("canvas_token, canvas_domain, canvas_connection_version")
     .eq("id", userId)
     .single();
 
@@ -129,16 +134,23 @@ export async function syncUserCanvas(
     };
   }
 
-  const token = await decryptOrRaw(profile.canvas_token);
-  const domain = profile.canvas_domain;
+  const { canvas_token: storedToken, canvas_domain: domain, canvas_connection_version: version } = profile;
+  // A slow sync must never mark a replacement token as broken.
+  const updateConnection = (values: TablesUpdate<"profiles">) =>
+    serviceClient.from("profiles").update(values).eq("id", userId)
+      .eq("canvas_connection_version", version).select("id");
+
+  async function requireReconnect(reason: "decrypt_failed" | "token_expired"): Promise<CanvasSyncResult> {
+    const { data, error } = await updateConnection({ canvas_reconnect_required: true });
+    if (error) return { ok: false, reason: "db_error", message: "Could not save your Canvas connection status. Try again." };
+    if (!data?.length) return CONNECTION_CHANGED;
+    return { ok: false, reason, message: "Reconnect Canvas with a new access token to resume assignment updates." };
+  }
+
+  const token = await decryptOrRaw(storedToken);
 
   if (!token) {
-    return {
-      ok: false,
-      reason: "decrypt_failed",
-      message:
-        "Could not decrypt stored Canvas token. Please reconnect your Canvas account.",
-    };
+    return requireReconnect("decrypt_failed");
   }
 
   let assignments: Awaited<ReturnType<typeof getCanvasAssignments>>;
@@ -148,34 +160,31 @@ export async function syncUserCanvas(
     assignments = await getCanvasAssignments(token, domain, courses);
   } catch (err) {
     if (err instanceof CanvasAuthError) {
-      return {
-        ok: false,
-        reason: "token_expired",
-        message:
-          "Canvas token expired — generate a new one in Canvas → Account → Settings → New Access Token and reconnect.",
-      };
+      return requireReconnect("token_expired");
     }
     const message =
       err instanceof Error ? err.message : "Canvas connection failed";
     console.error("Canvas API error:", message);
-    return { ok: false, reason: "canvas_error", message };
+    return { ok: false, reason: "canvas_error", message: "CourseCue couldn't read your coursework from Canvas. Try syncing again later." };
   }
 
   // The UI shows last_synced_at as "Last sync". It must describe data the
   // user can actually see, so stamp only AFTER the writes below succeed —
   // stamping first showed "just now" over stale data when writes failed.
-  const stampLastSync = () =>
-    serviceClient
-      .from("profiles")
-      .update({ last_synced_at: new Date().toISOString() })
-      .eq("id", userId)
-      .throwOnError();
+  async function stampLastSync(synced: number): Promise<CanvasSyncResult> {
+    const { data } = await updateConnection({
+      last_synced_at: new Date().toISOString(), canvas_reconnect_required: false,
+    }).throwOnError();
+    return data?.length ? { ok: true, synced } : CONNECTION_CHANGED;
+  }
 
   try {
-    if (assignments.length === 0) {
-      await stampLastSync();
-      return { ok: true, synced: 0 };
-    }
+    if (assignments.length === 0) return await stampLastSync(0);
+
+    // Catch a rotation that occurred while this sync was fetching Canvas data.
+    const { data: currentConnection } = await serviceClient.from("profiles").select("id")
+      .eq("id", userId).eq("canvas_connection_version", version).maybeSingle().throwOnError();
+    if (!currentConnection) return CONNECTION_CHANGED;
 
     // Build course name map from Canvas API response
     const courseNameMap = new Map(
@@ -238,10 +247,9 @@ export async function syncUserCanvas(
 
     await persistSyncPlan(serviceClient, rows, existingRows);
 
-    await stampLastSync();
     // rows written, not raw Canvas count — dismissed-skipped and
     // course-less items were never persisted, so don't claim them.
-    return { ok: true, synced: rows.length };
+    return await stampLastSync(rows.length);
   } catch (err) {
     // Surface the real reason: "Database error" alone made two separate
     // outages undebuggable from the toast alone. PostgREST messages here may

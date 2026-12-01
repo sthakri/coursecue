@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { getDeviceSubscription, pushErrorMessage, pushRequest, unsubscribePushDevice, withPushTimeout } from "@/lib/push";
+import { getDeviceSubscription, PushSetupError, pushRequest, unsubscribePushDevice, withPushTimeout } from "@/lib/push";
 
 export default function TestNotifButton() {
   const [sending, setSending] = useState<boolean | null>(null);
@@ -18,19 +18,25 @@ export default function TestNotifButton() {
     setSending(silent);
     try {
       const subscription = await getDeviceSubscription();
-      if (!subscription) { toast.error("No push subscription found — enable nudges on this device."); return; }
+      if (!subscription) {
+        window.dispatchEvent(new Event("push-subscription-changed"));
+        toast.error("Enable nudges on this device, then try again.");
+        return;
+      }
       const res = await pushRequest("/api/push/test", "POST", { endpoint: subscription.endpoint, silent });
       const data = await withPushTimeout(res.json(), "The server response timed out. Please try again.");
       if (res.ok) {
-        toast.success("Test sent to the push service. Check this device’s notifications.");
+        toast.success("Test sent. Check this device’s notification center.");
       } else if (res.status === 410 || (res.status === 404 && data.expired)) {
         await unsubscribePushDevice(subscription.endpoint);
         window.dispatchEvent(new Event("push-subscription-changed"));
-        toast.error("Subscription expired — enable nudges again on this device.");
+        toast.error("This device’s notification subscription expired. Enable nudges again.");
       } else {
-        toast.error(data.error ?? "Test notification failed");
+        toast.error(data.error ?? "Could not send the test notification. Try again.");
       }
-    } catch (error) { toast.error(pushErrorMessage(error)); }
+    } catch (error) {
+      toast.error(error instanceof PushSetupError ? error.message : "Could not send the test notification. Try again.");
+    }
     finally { inFlight.current = false; setSending(null); }
   }
 

@@ -183,7 +183,9 @@ export type Database = {
       }
       profiles: {
         Row: {
+          canvas_connection_version: string
           canvas_domain: string | null
+          canvas_reconnect_required: boolean
           canvas_token: string | null
           created_at: string
           id: string
@@ -198,7 +200,9 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          canvas_connection_version?: string
           canvas_domain?: string | null
+          canvas_reconnect_required?: boolean
           canvas_token?: string | null
           created_at?: string
           id: string
@@ -213,7 +217,9 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          canvas_connection_version?: string
           canvas_domain?: string | null
+          canvas_reconnect_required?: boolean
           canvas_token?: string | null
           created_at?: string
           id?: string

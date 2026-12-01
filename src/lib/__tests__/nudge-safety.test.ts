@@ -14,7 +14,7 @@ import { notifyTokenExpired } from "@/trigger/canvas-sync";
 const NOW = "2026-10-03T12:00:00.000Z";
 const profile = { id: "user", timezone: "UTC", quiet_hours_start: null, quiet_hours_end: null, nudge_paused_until: null, nudge_frequency: "normal" };
 const assignment = { id: "assignment", title: "Homework", due_at: "2026-10-03T13:00:00.000Z" };
-type Scenario = { missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean };
+type Scenario = { missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean; reconnected?: boolean };
 const device = { user_id: "user", endpoint: "https://fcm.googleapis.com/device", p256dh: "key", auth: "auth" };
 
 // Exercise the actual scheduled run, mocking only integration boundaries. Queries
@@ -31,15 +31,19 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
       builder[method] = () => builder;
     }
     builder.eq = (key: string, value: unknown) => { filters.push([key, value]); return builder; };
-    builder.lt = (column: string) => { if (column === "due_at") overdue = true; return builder; };
+    builder.lt = (column: string, value: string) => {
+      if (column === "due_at" && value <= NOW) overdue = true;
+      return builder;
+    };
     builder.throwOnError = () => { throwing = true; return builder; };
     builder.single = () => { single = true; return builder; };
+    builder.maybeSingle = builder.single;
     for (const method of ["insert", "upsert", "delete"]) builder[method] = () => { operation = method; return builder; };
     builder.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
       let data: unknown[] = [];
       let error: Error | null = null;
       if (table === "profiles") {
-        data = scenario.missingProfile ? [] : [{ ...profile, quiet_hours_start: scenario.quiet ? 11 : null, quiet_hours_end: scenario.quiet ? 13 : null, nudge_paused_until: scenario.paused ? "2026-10-04T12:00:00Z" : null }];
+        data = scenario.missingProfile ? [] : [{ ...profile, canvas_reconnect_required: !scenario.reconnected, quiet_hours_start: scenario.quiet ? 11 : null, quiet_hours_end: scenario.quiet ? 13 : null, nudge_paused_until: scenario.paused ? "2026-10-04T12:00:00Z" : null }];
         if (scenario.profileError) error = new Error("Preference read failed");
       }
       if (table === "push_subscriptions") {
@@ -104,6 +108,13 @@ describe("Canvas token expiry notification safety", () => {
     arrange();
     await notify();
     expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.send).toHaveBeenCalledWith(expect.any(Object), "Add a new Canvas access token to resume assignment updates.", "Reconnect Canvas", undefined, undefined, undefined, "canvas-reconnect");
+  });
+
+  it("skips the notification if the user has already reconnected", async () => {
+    arrange({ reconnected: true });
+    await notify();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -134,7 +145,14 @@ describe("scheduled nudge safety", () => {
     arrange();
     await run();
     expect(mocks.send).toHaveBeenCalledOnce();
-    expect(mocks.send).toHaveBeenCalledWith(expect.any(Object), expect.stringContaining("Homework"), expect.any(String), 3600, "assignment");
+    expect(mocks.send).toHaveBeenCalledWith(expect.any(Object), "Homework is due Sat, 1:00 PM UTC.", "Assignment due soon", 3600, "assignment");
+  });
+
+  it("sends a study reminder without sharing coursework with the model", async () => {
+    arrange({ productive: true });
+    await run();
+    expect(mocks.generate).toHaveBeenCalledExactlyOnceWith();
+    expect(mocks.send).toHaveBeenCalledWith(expect.any(Object), "Study time", "Time to study", 3600);
   });
 });
 

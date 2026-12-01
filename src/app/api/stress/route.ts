@@ -3,7 +3,7 @@ import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 import { createClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
-import { getLocalDate, getDayRange, getDefaultTimezone } from "@/lib/time";
+import { getLocalDate, getDayRange, coerceTimezone } from "@/lib/time";
 
 const ratelimit = new Ratelimit({
   redis: new Redis({
@@ -38,7 +38,7 @@ export async function GET() {
 
   if (profileError) return NextResponse.json({ error: "Could not load preferences" }, { status: 503 });
 
-  const userTz = profile?.timezone ?? getDefaultTimezone();
+  const userTz = coerceTimezone(profile?.timezone);
 
   const now = new Date();
   const fourteenDaysLater = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
@@ -70,7 +70,8 @@ export async function GET() {
     });
   }
 
-  const dateKeys = getDayRange(now, userTz, 14);
+  const lastDateKey = getLocalDate(fourteenDaysLater, userTz);
+  const dateKeys = getDayRange(now, userTz, 16).filter(day => day <= lastDateKey);
   const dateCounts = new Map<string, number>();
   for (const k of dateKeys) dateCounts.set(k, 0);
 

@@ -9,7 +9,7 @@ export default function FeedbackPage() {
   const [message, setMessage] = useState("");
   return (
     <main className="mx-auto w-full max-w-xl px-5 py-10 sm:py-16">
-      <Link href="/dashboard" className="inline-flex min-h-11 items-center gap-2 text-sm text-info hover:underline"><ArrowLeft size={16} /> Back to CourseCue</Link>
+      <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-sm text-info hover:underline"><ArrowLeft size={16} aria-hidden="true" /> Back to CourseCue</Link>
       <MessageSquare className="mb-4 mt-8 text-primary" size={28} aria-hidden="true" />
       <h1 className="text-3xl font-bold">Help make CourseCue better</h1>
       <p className="mt-3 text-muted-foreground">Something confusing, a bug, or an idea that would help you study? I’d like to hear it.</p>

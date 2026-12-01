@@ -1,23 +1,25 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { BookOpen, Brain, Bell, Zap } from "lucide-react";
+import { BookOpen, Brain, Bell, ChevronDown, Smartphone } from "lucide-react";
+import { PublicFooter, PublicHeader } from "@/components/PublicNavigation";
+import InstallSteps from "@/components/pwa/InstallSteps";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/server";
 
 const features = [
   {
     icon: BookOpen,
-    title: "Real Canvas Data",
-    body: "Pulls your actual assignments, due dates, and course load straight from Canvas LMS — no manual entry.",
+    title: "Canvas sync",
+    body: "See assignments, courses, and due dates from your connected Canvas account.",
   },
   {
     icon: Brain,
-    title: "Find Your Rhythm",
-    body: "Uses your activity in CourseCue to suggest useful times to start studying. The more you use it, the clearer the pattern.",
+    title: "Workload and activity",
+    body: "Spot busy days in the workload heatmap and see when you’ve been active in CourseCue.",
   },
   {
     icon: Bell,
-    title: "Calm Nudges",
+    title: "Study reminders",
     body: "Deadline reminders with quiet hours and a pause button. Overdue reminders stop after three days.",
   },
 ];
@@ -42,100 +44,74 @@ export default async function HomePage() {
   }
 
   return (
-    <main className="flex flex-col flex-1 min-h-screen bg-background text-foreground">
-      {/* ── Sticky nav ──────────────────────────────────────────────────────── */}
-      <header className="sticky top-0 z-40 border-b border-sidebar-border bg-sidebar text-sidebar-foreground">
-        <div className="max-w-6xl mx-auto px-5 py-3 sm:px-8 flex items-center justify-between">
-          {/* Logo */}
-          <Link href="/" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-sidebar-border bg-sidebar-accent shadow-none">
-              <Zap size={15} className="text-sidebar-foreground" fill="currentColor" />
-            </div>
-            <span className="font-bold text-lg text-sidebar-foreground tracking-tight">
-              CourseCue
-            </span>
-          </Link>
+    <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <PublicHeader />
+      <main id="public-main" tabIndex={-1} className="scroll-mt-14">
+        <section className="bg-background text-foreground flex flex-col items-center justify-center px-5 pt-16 pb-16 sm:pt-20 text-center w-full border-b border-border">
+          <h1 className="mb-5 max-w-2xl text-balance text-3xl font-bold leading-tight sm:text-4xl">
+            Your Canvas assignments in one planner
+          </h1>
 
-          {/* Nav */}
-          <nav className="hidden md:flex items-center gap-6">
-            <Link
-              href="/features"
-              className="text-sidebar-muted hover:text-sidebar-foreground text-sm transition-colors"
-            >
-              Features
-            </Link>
-            <Link
-              href="/how-it-works"
-              className="text-sidebar-muted hover:text-sidebar-foreground text-sm transition-colors"
-            >
-              How it works
-            </Link>
-          </nav>
+          <p className="text-muted-foreground text-lg max-w-xl leading-relaxed mb-8">
+            See what’s due, check off finished work, and choose when to get reminders.
+          </p>
 
-          {/* CTA */}
           <Button
             asChild
-            className="bg-sidebar-primary hover:bg-secondary text-sidebar-primary-foreground font-semibold text-sm h-9 px-4 rounded-sm shadow-none transition-all duration-200"
+            className="bg-primary hover:bg-primary-hover text-primary-foreground font-semibold px-7 py-3 text-base h-auto rounded-sm shadow-none transition-colors"
           >
-            <Link href="/login">Get Started</Link>
+            <Link href="/login">Connect Canvas</Link>
           </Button>
-        </div>
-      </header>
+          <a href="#mobile-install" className="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-info hover:underline">
+            <Smartphone size={16} aria-hidden="true" /> Install on your phone
+          </a>
+        </section>
 
-      {/* ── Hero ────────────────────────────────────────────────────────────── */}
-      <section className="bg-background text-foreground flex flex-col items-center justify-center px-5 pt-16 pb-16 sm:pt-20 text-center w-full border-b border-border">
-        {/* Eyebrow */}
-        <div className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground">
-          <Zap size={13} />
-          For students, by a student
-        </div>
-
-        <h1 className="font-bold text-3xl sm:text-4xl leading-tight max-w-2xl mb-5">
-          Less sorting.{" "}
-          <span className="text-foreground">More studying.</span>
-        </h1>
-
-        <p className="text-muted-foreground text-lg max-w-xl leading-relaxed mb-8">
-          Your Canvas assignments, organised around what’s next.
-          Plan the next two weeks, clear finished work, and get reminders that know when to stop.
-        </p>
-
-        <Button
-          asChild
-          className="bg-primary hover:bg-primary-hover text-primary-foreground font-semibold px-7 py-3 text-base h-auto rounded-sm shadow-none transition-colors"
-        >
-          <Link href="/login">Connect Your Canvas →</Link>
-        </Button>
-      </section>
-
-      {/* ── Feature cards ───────────────────────────────────────────────────── */}
-      <section id="features" className="py-16 px-5">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 max-w-5xl mx-auto">
-          {features.map(({ icon: Icon, title, body }) => (
-            <div
-              key={title}
-              className="rounded-sm bg-card border border-border p-6 shadow-none hover:border-info/40 hover:bg-surface-subtle transition-all duration-200"
-            >
-              <div className="w-10 h-10 rounded-sm bg-info-soft border border-info/20 flex items-center justify-center mb-4">
-                <Icon className="text-info" size={18} />
-              </div>
-              <h2 className="text-foreground font-semibold text-base mb-2">
-                {title}
-              </h2>
-              <p className="text-muted-foreground text-sm leading-relaxed">{body}</p>
+        <section id="mobile-install" aria-labelledby="mobile-install-heading" className="scroll-mt-20 border-t border-border bg-surface-subtle px-5 py-12 sm:py-16">
+          <div className="mx-auto grid max-w-5xl items-start gap-6 md:grid-cols-[1fr_1.2fr] md:gap-12">
+            <div>
+              <h2 id="mobile-install-heading" className="text-balance text-2xl font-bold sm:text-3xl">Add CourseCue to your Home Screen</h2>
+              <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">
+                Open your planner in one tap. On iPhone and iPad, open CourseCue from the Home Screen to enable notifications.
+              </p>
             </div>
-          ))}
-        </div>
-      </section>
+            <div className="space-y-3">
+              {([["ios", "iPhone or iPad", "Safari"], ["android", "Android", "Chrome"]] as const).map(([platform, device, browser]) => (
+                <details key={platform} name="mobile-install-platform" className="group rounded-sm border border-border bg-card">
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-4 py-3 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                    <span className="font-semibold">{device}</span>
+                    <span className="text-sm text-muted-foreground">{browser}</span>
+                    <ChevronDown size={18} aria-hidden="true" className="ml-auto shrink-0 group-open:rotate-180" />
+                  </summary>
+                  <div className="border-t border-border px-4 py-5">
+                    <InstallSteps platform={platform} />
+                  </div>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
 
-      <footer className="py-8 text-center border-t border-border mt-auto">
-        <p className="text-muted-foreground text-sm">
-          <Link href="/" className="text-info hover:text-info-hover transition-colors">
-            CourseCue
-          </Link>{" "}
-          — Built for students, by a student.
-        </p>
-      </footer>
-    </main>
+        <section id="features" className="py-16 px-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 max-w-5xl mx-auto">
+            {features.map(({ icon: Icon, title, body }) => (
+              <div
+                key={title}
+                className="rounded-sm border border-border bg-card p-6"
+              >
+                <div className="w-10 h-10 rounded-sm bg-info-soft border border-info/20 flex items-center justify-center mb-4">
+                  <Icon className="text-info" size={18} aria-hidden="true" />
+                </div>
+                <h2 className="text-foreground font-semibold text-base mb-2">
+                  {title}
+                </h2>
+                <p className="text-muted-foreground text-sm leading-relaxed">{body}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+      <PublicFooter />
+    </div>
   );
 }

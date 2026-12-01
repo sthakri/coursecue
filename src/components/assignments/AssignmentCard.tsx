@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Check, FilePenLine, ExternalLink } from "lucide-react";
 import { useCourseCueStore } from "@/lib/store";
+import { getLocalDate } from "@/lib/time";
 
 interface AssignmentCardProps {
   id: string;
@@ -28,9 +29,8 @@ function getDueDateInfo(due_at: string, userTz: string, currentTime?: number): {
   const isOverdue = msUntilDue < 0
   const isDueSoon = !isOverdue && msUntilDue <= 24 * 60 * 60 * 1000
 
-  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: userTz })
-  const todayStr = fmt.format(now)
-  const dueDayStr = fmt.format(due)
+  const todayStr = getLocalDate(now, userTz)
+  const dueDayStr = getLocalDate(due, userTz)
   const todayMidnight = new Date(`${todayStr}T00:00:00Z`)
   const dueMidnight = new Date(`${dueDayStr}T00:00:00Z`)
   const diffDays = Math.round((dueMidnight.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24))
@@ -100,7 +100,7 @@ export default function AssignmentCard({
         toast.error(data.error ?? "Failed to update status");
         return;
       }
-      toast.success(nextState ? "Assignment marked as completed ✓" : "Assignment marked as incomplete");
+      toast.success(nextState ? "Assignment marked complete" : "Assignment marked incomplete");
       bumpAssignmentsVersion();
       router.refresh();
     } catch {
@@ -149,7 +149,7 @@ export default function AssignmentCard({
           aria-label={completed ? "Mark as incomplete" : "Mark as completed"}
           title={completed ? "Mark as incomplete" : "Mark as completed"}
           className={cn(
-            "min-h-10 rounded-sm px-3 py-2 text-sm font-semibold transition disabled:opacity-50 inline-flex gap-2 items-center justify-center",
+            "min-h-11 rounded-sm px-3 py-2 text-sm font-semibold transition disabled:opacity-50 inline-flex gap-2 items-center justify-center",
             completed
               ? "bg-success-soft text-success hover:bg-success-soft"
               : "bg-primary text-primary-foreground hover:bg-primary-hover"
@@ -168,7 +168,7 @@ export default function AssignmentCard({
             aria-label="Dismiss overdue assignment"
             title="Dismiss this overdue assignment"
             aria-expanded={confirmDismiss}
-            className="min-h-10 rounded-sm border border-input px-3 py-2 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50"
+            className="min-h-11 rounded-sm border border-input px-3 py-2 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50"
           >
             Dismiss
           </button>

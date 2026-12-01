@@ -32,7 +32,7 @@ describe("CourseCue push worker", () => {
   it("displays a default visible notification for a malformed payload", async () => {
     const worker = loadWorker();
     await worker.dispatch("push", { data: { json: () => { throw new SyntaxError(); } } });
-    expect(worker.showNotification).toHaveBeenCalledWith("CourseCue", expect.objectContaining({ body: "You have an assignment due soon" }));
+    expect(worker.showNotification).toHaveBeenCalledWith("CourseCue", expect.objectContaining({ body: "Open CourseCue to see your planner." }));
   });
 
   it("opens the dashboard when a notification is tapped with the app closed", async () => {
@@ -71,7 +71,26 @@ describe("CourseCue push worker", () => {
 
   it("never navigates to a payload URL or malformed assignment id", async () => {
     const worker = loadWorker();
-    await worker.dispatch("notificationclick", { notification: { close: vi.fn(), data: { assignmentId: "https://evil.example", url: "https://evil.example" } } });
+    await worker.dispatch("notificationclick", { notification: { close: vi.fn(), data: { assignmentId: "https://evil.example", destination: "https://evil.example", url: "https://evil.example" } } });
     expect(worker.clients.openWindow).toHaveBeenCalledWith("https://coursecue.example/dashboard");
+  });
+
+  it("opens Canvas reconnect when the corresponding notification is tapped", async () => {
+    const worker = loadWorker();
+    const destination = "canvas-reconnect";
+    await worker.dispatch("push", { data: { json: () => ({ title: "Reconnect Canvas", destination }) } });
+    expect(worker.showNotification).toHaveBeenCalledWith("Reconnect Canvas", expect.objectContaining({ data: { destination } }));
+    const navigate = vi.fn().mockResolvedValue({ focus: vi.fn() });
+    worker.clients.matchAll.mockResolvedValue([{ url: "https://coursecue.example/dashboard", navigate }] as never);
+    await worker.dispatch("notificationclick", { notification: { close: vi.fn(), data: { destination } } });
+    expect(navigate).toHaveBeenCalledWith("https://coursecue.example/onboarding");
+  });
+
+  it("opens a new tab if an existing tab cannot navigate", async () => {
+    const worker = loadWorker();
+    const navigate = vi.fn().mockRejectedValue(new Error("navigation failed"));
+    worker.clients.matchAll.mockResolvedValue([{ url: "https://coursecue.example/dashboard", navigate }] as never);
+    await worker.dispatch("notificationclick", { notification: { close: vi.fn(), data: { destination: "canvas-reconnect" } } });
+    expect(worker.clients.openWindow).toHaveBeenCalledWith("https://coursecue.example/onboarding");
   });
 });

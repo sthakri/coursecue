@@ -48,9 +48,9 @@ vi.mock("@/lib/env", () => ({
 
 const cleanups: (() => void)[] = [];
 
-function render() {
+function render(showDeviceControls = false) {
   hooks.cursor = 0;
-  const element = PushNotificationButton({ userId: "student-1" });
+  const element = PushNotificationButton({ userId: "student-1", showDeviceControls });
   if (hooks.mounting) {
     hooks.mounting = false;
     for (const effect of hooks.effects) {
@@ -138,6 +138,15 @@ afterEach(() => {
 });
 
 describe("push notification button recovery", () => {
+  it("shows the device test only after notifications are enabled", async () => {
+    setupBrowser();
+    render(true);
+    await settle();
+    expect(render(true).props.children).not.toContainEqual(expect.objectContaining({ type: TestNotifButton }));
+    await click();
+    expect(render(true).props.children).toContainEqual(expect.objectContaining({ type: TestNotifButton }));
+  });
+
   it("enables with an active worker and a successful server save", async () => {
     setupBrowser();
     render();

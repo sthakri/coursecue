@@ -1,31 +1,32 @@
 import { describe, it, expect } from "vitest";
 import {
-  canvasTestSchema,
+  canvasConnectionSchema,
   pushSubscribeSchema,
   pushTestSchema,
-  nudgeTestQuerySchema,
 } from "@/lib/validations";
 
-describe("canvasTestSchema", () => {
-  it("accepts valid input", () => {
-    const result = canvasTestSchema.safeParse({
-      token: "3~abc123",
-      domain: "canvas.example.edu",
-    });
-    expect(result.success).toBe(true);
+describe("canvasConnectionSchema", () => {
+  it("normalizes pasted credentials before testing and saving them", () => {
+    expect(canvasConnectionSchema.parse({
+      token: " 3~abc123\n",
+      domain: " https://Canvas.EXAMPLE.edu/courses/123 ",
+      timezone: "America/Chicago",
+    })).toEqual({ token: "3~abc123", domain: "canvas.example.edu", timezone: "America/Chicago" });
   });
 
   it("rejects missing token", () => {
-    const result = canvasTestSchema.safeParse({
+    const result = canvasConnectionSchema.safeParse({
       domain: "canvas.example.edu",
+      timezone: "UTC",
     });
     expect(result.success).toBe(false);
   });
 
-  it("rejects empty domain", () => {
-    const result = canvasTestSchema.safeParse({
+  it("rejects whitespace-only domains", () => {
+    const result = canvasConnectionSchema.safeParse({
       token: "3~abc",
-      domain: "",
+      domain: "  ",
+      timezone: "UTC",
     });
     expect(result.success).toBe(false);
   });
@@ -64,44 +65,5 @@ describe("pushTestSchema", () => {
       endpoint: "https://fcm.googleapis.com/fcm/send/123",
     });
     expect(result.success).toBe(true);
-  });
-});
-
-describe("nudgeTestQuerySchema", () => {
-  it("accepts valid userId + default type", () => {
-    const result = nudgeTestQuerySchema.safeParse({
-      userId: "550e8400-e29b-41d4-a716-446655440000",
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.type).toBe("productive_window");
-    }
-  });
-
-  it("accepts explicit nudge type", () => {
-    const result = nudgeTestQuerySchema.safeParse({
-      userId: "550e8400-e29b-41d4-a716-446655440000",
-      type: "6h",
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.type).toBe("6h");
-    }
-  });
-
-  it("rejects invalid UUID", () => {
-    const result = nudgeTestQuerySchema.safeParse({
-      userId: "not-a-uuid",
-      type: "12h",
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects invalid nudge type", () => {
-    const result = nudgeTestQuerySchema.safeParse({
-      userId: "550e8400-e29b-41d4-a716-446655440000",
-      type: "2h",
-    });
-    expect(result.success).toBe(false);
   });
 });

@@ -39,9 +39,9 @@ function formatHour(hour: number): string {
 }
 
 const FREQUENCIES = [
-  { value: "aggressive", label: "Aggressive", desc: "During active windows, at most once every 4 hours" },
-  { value: "normal", label: "Normal", desc: "During active windows, at most once every 20 hours" },
-  { value: "minimal", label: "Minimal", desc: "Final deadline reminder (about 1 hour) and overdue follow-ups for up to 3 days" },
+  { value: "aggressive", label: "More often", desc: "Deadline and overdue reminders, plus study reminders up to once every 4 hours." },
+  { value: "normal", label: "Standard", desc: "Deadline and overdue reminders, plus study reminders up to once every 20 hours." },
+  { value: "minimal", label: "Fewer reminders", desc: "A reminder near each deadline, then at most one overdue reminder per day for up to 3 days." },
 ] as const;
 
 const PAUSE_DURATIONS = [
@@ -61,9 +61,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Toggle({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <label className="relative inline-flex items-center cursor-pointer shrink-0">
+    <label className="relative inline-flex min-h-11 min-w-11 items-center justify-center cursor-pointer shrink-0">
       <input type="checkbox" disabled={disabled} role="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} className="sr-only peer" />
-      <div className="w-9 h-5 bg-input rounded-full peer peer-focus-visible:outline-2 peer-focus-visible:outline-ring peer-focus-visible:outline-offset-3 peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-0.5 after:start-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
+      <div className="relative w-9 h-5 bg-input rounded-full peer-focus-visible:outline-2 peer-focus-visible:outline-ring peer-focus-visible:outline-offset-3 peer-checked:bg-primary transition-colors after:content-[''] after:absolute after:top-0.5 after:start-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
     </label>
   );
 }
@@ -78,7 +78,7 @@ export default function SettingsForm({
   initialPausedUntil,
   initialTimezone = FALLBACK_TIMEZONE,
 }: SettingsFormProps) {
-  const [quietEnabled, setQuietEnabled] = useState(initialQuietStart !== null && initialQuietEnd !== null);
+  const [quietEnabled, setQuietEnabled] = useState(initialQuietStart !== null && initialQuietEnd !== null && initialQuietStart !== initialQuietEnd);
   const [quietStart, setQuietStart] = useState(initialQuietStart ?? 22);
   const [quietEnd, setQuietEnd] = useState(initialQuietEnd ?? 8);
   const [frequency, setFrequency] = useState(initialFrequency);
@@ -179,7 +179,7 @@ export default function SettingsForm({
         {/* Quiet Hours */}
         <Section title="Quiet Hours">
           <div className="flex items-center justify-between mb-4">
-            <p className="text-muted-foreground text-sm">Block notifications during these hours</p>
+            <p className="text-muted-foreground text-sm">Mute scheduled reminders during these hours.</p>
             <Toggle label="Enable quiet hours" checked={quietEnabled} onChange={setQuietEnabled} />
           </div>
           {quietEnabled && (
@@ -198,31 +198,31 @@ export default function SettingsForm({
                   </select>
                 </div>
               </div>
-              <div className="flex h-7 rounded-sm overflow-hidden border border-border">
+              <div aria-hidden="true" className="flex h-7 rounded-sm overflow-hidden border border-border">
                 {Array.from({ length: 24 }, (_, h) => (
                   <div key={h} className={`flex-1 flex items-center justify-center text-[9px] font-medium transition-colors ${isInQuietZone(h) ? "bg-danger-soft text-danger" : "bg-primary-soft text-muted-foreground"}`} title={formatHour(h)}>
                     {h % 6 === 0 ? String(h) : ""}
                   </div>
                 ))}
               </div>
-              <p className="text-muted-foreground text-xs mt-2">Red = quiet — no notifications sent</p>
+              <p aria-hidden="true" className="text-muted-foreground text-xs mt-2">Red marks quiet hours.</p>
             </>
           )}
           {!quietEnabled && <p className="text-muted-foreground text-sm">Notifications can be sent at any hour</p>}
         </Section>
 
         {/* Nudge Frequency */}
-        <Section title="Nudge Frequency">
-          <div className="flex flex-col gap-3">
+        <Section title="Reminder frequency">
+          <div role="radiogroup" aria-label="Reminder frequency" className="flex flex-col gap-3">
             {FREQUENCIES.map((opt) => (
               <label key={opt.value} className={`flex items-start gap-3 rounded-sm border p-4 cursor-pointer transition-colors focus-within:outline-2 focus-within:outline-ring focus-within:outline-offset-3 ${frequency === opt.value ? "border-primary bg-primary-soft" : "border-border bg-card hover:bg-surface-subtle"}`}>
-                <input type="radio" name="nudge_frequency" aria-label={opt.label} value={opt.value} checked={frequency === opt.value} onChange={() => setFrequency(opt.value)} className="sr-only" />
+                <input type="radio" name="nudge_frequency" aria-label={opt.label} aria-describedby={`frequency-${opt.value}`} value={opt.value} checked={frequency === opt.value} onChange={() => setFrequency(opt.value)} className="sr-only" />
                 <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${frequency === opt.value ? "border-primary" : "border-input"}`}>
                   {frequency === opt.value && <span className="h-2 w-2 rounded-full bg-primary-hover" />}
                 </span>
                 <div>
                   <p className={`text-sm font-medium ${frequency === opt.value ? "text-primary" : "text-foreground"}`}>{opt.label}</p>
-                  <p className="text-muted-foreground text-xs mt-0.5">{opt.desc}</p>
+                  <p id={`frequency-${opt.value}`} className="text-muted-foreground text-xs mt-0.5">{opt.desc}</p>
                 </div>
               </label>
             ))}
@@ -238,7 +238,7 @@ export default function SettingsForm({
               className="w-16 rounded-sm bg-background border border-input text-foreground text-center text-lg font-semibold px-3 py-2 focus:outline-none focus:ring-1 focus:ring-ring"
             />
             <p className="text-muted-foreground text-sm">
-              Show a stress alert when <span className="text-foreground font-semibold">{threshold}+</span> assignments are due in the next 14 days
+              Check for busy stretches when <span className="text-foreground font-semibold">{threshold}+</span> assignments are due in the next 14 days.
             </p>
           </div>
         </Section>
@@ -292,7 +292,7 @@ export default function SettingsForm({
       {/* Pause Notifications */}
       <Section title="Pause Notifications">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <p className="text-muted-foreground text-sm">Temporarily silence all nudges</p>
+          <p className="text-muted-foreground text-sm">Temporarily mute scheduled reminders.</p>
           <div className="flex items-center gap-3">
             {isPaused && (
               <span className="text-xs text-primary font-medium bg-primary-soft px-2.5 py-1 rounded-full">

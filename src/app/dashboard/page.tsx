@@ -4,7 +4,7 @@ import SyncNowButton from "@/components/canvas/SyncNowButton";
 import WorkloadHeatmap from "@/components/insights/WorkloadHeatmap";
 import PushNotificationButton from "@/components/push/PushNotificationButton";
 import MobileInstallGuide from "@/components/pwa/MobileInstallGuide";
-import { getLocalDate, getDefaultTimezone } from "@/lib/time";
+import { getLocalDate, coerceTimezone } from "@/lib/time";
 import { BookOpen, AlertTriangle, CalendarClock, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { readAllPages } from "@/lib/read-all-pages";
@@ -30,7 +30,7 @@ export default async function DashboardPage() {
     supabase.from("profiles").select("canvas_token, canvas_domain, timezone, last_synced_at").eq("id", userId).single().throwOnError(),
   ]);
 
-  const userTz = profile?.timezone ?? getDefaultTimezone();
+  const userTz = coerceTimezone(profile?.timezone);
 
   // Heatmap data
   const heatmapCounts = (assignments ?? []).reduce<Record<string, number>>((acc, a) => {
@@ -60,7 +60,7 @@ export default async function DashboardPage() {
   return (
     <>
       <header className="border-b border-border bg-background sticky top-0 z-30 min-h-20">
-        <div className="pl-14 lg:pl-6 pr-5 py-5 flex flex-wrap items-center justify-between gap-3 max-w-7xl mx-auto">
+        <div className="pl-[4.5rem] lg:pl-6 pr-5 py-4 flex min-h-20 flex-wrap items-center justify-between gap-3 max-w-7xl mx-auto">
           <div className="flex items-center gap-3">
             <h1 className="text-foreground text-2xl sm:text-3xl font-semibold">Dashboard</h1>
             {lastSynced && (

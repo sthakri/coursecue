@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Lato } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
+import RegisterServiceWorker from "@/components/pwa/RegisterServiceWorker";
+import { env } from "@/lib/env";
 import "./globals.css";
 
 const lato = Lato({
@@ -14,7 +16,16 @@ export const metadata: Metadata = {
   title: "CourseCue",
   applicationName: "CourseCue",
   description: "Your Canvas assignments, organised around what’s next. Plan your coursework and get reminders that know when to stop.",
+  manifest: "/manifest.json",
+  icons: {
+    icon: ["/favicon.ico", { url: "/icons/icon.svg", type: "image/svg+xml", sizes: "any" }],
+    apple: { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+  },
+  appleWebApp: { title: "CourseCue", statusBarStyle: "default", capable: true },
+  other: { "apple-mobile-web-app-capable": "yes" },
 };
+
+export const viewport: Viewport = { themeColor: "#4B1610" };
 
 export default function RootLayout({
   children,
@@ -23,21 +34,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full antialiased">
-      <head>
-        <link rel="manifest" href="/manifest.json" />
-        <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-        <meta name="theme-color" content="#4B1610" />
-        <meta name="apple-mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-title" content="CourseCue" />
-        <meta
-          name="apple-mobile-web-app-status-bar-style"
-          content="default"
-        />
-      </head>
       <body
         className={`${lato.variable} font-sans min-h-full flex flex-col bg-background`}
       >
         {children}
+        {env.NODE_ENV === "production" && <RegisterServiceWorker />}
         <Toaster theme="light" toastOptions={{ classNames: { toast: "!rounded-sm !border-border !bg-popover !text-popover-foreground", description: "!text-muted-foreground", actionButton: "!bg-primary !text-primary-foreground" } }} />
       </body>
     </html>
