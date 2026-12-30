@@ -2,8 +2,13 @@ name: CourseCue checks
 
 on:
   pull_request:
+    branches: [main]
   push:
-    branches: [master]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,8 +25,21 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci
       - run: npm run lint
+      - run: npx tsc --noEmit
       - run: npm test
-      - run: npx --no-install next typegen
-      - run: npx --no-install tsc --noEmit
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://supabase.invalid
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fake-ci-anon-key
+          # Web Push checks decoded lengths at import. These fake keys cannot send.
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: BFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeAA
+          SUPABASE_SERVICE_ROLE_KEY: fake-ci-service-role
+          NIM_API_KEY: fake-ci-nim-key
+          VAPID_PRIVATE_KEY: FakeFakeFakeFakeFakeFakeFakeFakeFakeFakeAAA
+          UPSTASH_REDIS_REST_URL: https://redis.invalid
+          UPSTASH_REDIS_REST_TOKEN: fake-ci-redis-token
+          TRIGGER_SECRET_KEY: fake-ci-trigger-key
+          # 32 zero bytes in base64 for schema validation only.
+          ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
