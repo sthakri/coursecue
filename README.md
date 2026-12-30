@@ -76,7 +76,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 
 Keep credentials out of Git. Reuse the encryption key wherever the same database's Canvas tokens are read; changing it makes existing tokens unreadable. Preserve the VAPID pair for existing push subscriptions. Only browser-safe values belong in `NEXT_PUBLIC_*` variables.
 
-For a **new, empty** Supabase project, run [supabase/schema.sql](supabase/schema.sql) in the SQL Editor. It includes current tables, indexes, and row-level security policies. The files in [supabase/migrations/](supabase/migrations/) are historical, manually applied upgrades; many are already included in the schema. For an existing database, apply only missing changes instead of replaying every file or blindly rerunning the schema.
+For a **new, empty** Supabase project, run the [schema snapshot](supabase/schema.sql) in the SQL Editor. The [migrations](supabase/migrations/) are the source of truth for schema changes and assume an existing database. Apply only migrations missing from your database, including any changes newer than the snapshot.
 
 Configure Supabase Auth URLs for your local app and deployed origin, including `/auth/callback`. Signup uses email confirmation. Password recovery uses a code-entry flow: the Reset password email template must display `{{ .Token }}` rather than a clickable `{{ .ConfirmationURL }}`.
 

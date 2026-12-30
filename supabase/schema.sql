@@ -1,5 +1,6 @@
 -- ============================================================
--- CourseCue — Full Schema
+-- CourseCue schema snapshot only. Do not edit by hand.
+-- supabase/migrations/ is the source of truth for schema changes.
 -- ============================================================
 --
 -- Migration: Add notification preferences (Session 16)
