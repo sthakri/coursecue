@@ -111,22 +111,22 @@ export function partitionForUpsert(rows: TablesInsert<"assignments">[]) {
  * canvas-sync Trigger.dev task, so assignments stay fresh — and nudges
  * keep firing — even when the user never opens the app.
  *
- * Requires a service-role client: it reads canvas_token and writes past RLS.
+ * Requires a service-role client: it reads private credentials and writes past RLS.
  */
 export async function syncUserCanvas(
   serviceClient: SupabaseClient<Database>,
   userId: string,
 ): Promise<CanvasSyncResult> {
   // Read Canvas credentials from DB — never from request body.
-  const { data: profile, error: profileError } = await serviceClient
-    .from("profiles")
-    .select("canvas_token, canvas_domain, canvas_connection_version")
-    .eq("id", userId)
-    .single();
+  const { data: connection, error: readError } = await serviceClient
+    .from("canvas_connections")
+    .select("encrypted_token, canvas_host, connection_version")
+    .eq("user_id", userId)
+    .maybeSingle();
 
-  if (profileError) return { ok: false, reason: "db_error", message: "Could not load your Canvas connection. Try again." };
+  if (readError) return { ok: false, reason: "db_error", message: "Could not load your Canvas connection. Try again." };
 
-  if (!profile?.canvas_token || !profile?.canvas_domain) {
+  if (!connection?.encrypted_token || !connection?.canvas_host) {
     return {
       ok: false,
       reason: "not_connected",
@@ -134,14 +134,14 @@ export async function syncUserCanvas(
     };
   }
 
-  const { canvas_token: storedToken, canvas_domain: domain, canvas_connection_version: version } = profile;
+  const { encrypted_token: storedToken, canvas_host: domain, connection_version: version } = connection;
   // A slow sync must never mark a replacement token as broken.
-  const updateConnection = (values: TablesUpdate<"profiles">) =>
-    serviceClient.from("profiles").update(values).eq("id", userId)
-      .eq("canvas_connection_version", version).select("id");
+  const updateConnection = (values: TablesUpdate<"canvas_connections">) =>
+    serviceClient.from("canvas_connections").update({ ...values, updated_at: new Date().toISOString() }).eq("user_id", userId)
+      .eq("connection_version", version).select("user_id");
 
   async function requireReconnect(reason: "decrypt_failed" | "token_expired"): Promise<CanvasSyncResult> {
-    const { data, error } = await updateConnection({ canvas_reconnect_required: true });
+    const { data, error } = await updateConnection({ reconnect_required: true });
     if (error) return { ok: false, reason: "db_error", message: "Could not save your Canvas connection status. Try again." };
     if (!data?.length) return CONNECTION_CHANGED;
     return { ok: false, reason, message: "Reconnect Canvas with a new access token to resume assignment updates." };
@@ -173,7 +173,7 @@ export async function syncUserCanvas(
   // stamping first showed "just now" over stale data when writes failed.
   async function stampLastSync(synced: number): Promise<CanvasSyncResult> {
     const { data } = await updateConnection({
-      last_synced_at: new Date().toISOString(), canvas_reconnect_required: false,
+      last_synced_at: new Date().toISOString(), reconnect_required: false,
     }).throwOnError();
     return data?.length ? { ok: true, synced } : CONNECTION_CHANGED;
   }
@@ -182,8 +182,8 @@ export async function syncUserCanvas(
     if (assignments.length === 0) return await stampLastSync(0);
 
     // Catch a rotation that occurred while this sync was fetching Canvas data.
-    const { data: currentConnection } = await serviceClient.from("profiles").select("id")
-      .eq("id", userId).eq("canvas_connection_version", version).maybeSingle().throwOnError();
+    const { data: currentConnection } = await serviceClient.from("canvas_connections").select("user_id")
+      .eq("user_id", userId).eq("connection_version", version).maybeSingle().throwOnError();
     if (!currentConnection) return CONNECTION_CHANGED;
 
     // Build course name map from Canvas API response

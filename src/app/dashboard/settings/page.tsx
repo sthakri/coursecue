@@ -15,7 +15,7 @@ export default async function SettingsPage() {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("canvas_token, canvas_domain, canvas_reconnect_required, quiet_hours_start, quiet_hours_end, nudge_frequency, stress_threshold, nudge_paused_until, timezone")
+    .select("canvas_domain, canvas_reconnect_required, quiet_hours_start, quiet_hours_end, nudge_frequency, stress_threshold, nudge_paused_until, timezone")
     .eq("id", user.id)
     .single().throwOnError();
 
@@ -32,7 +32,7 @@ export default async function SettingsPage() {
           {/* Canvas Connection */}
           <section className="rounded-sm bg-card border border-border p-5 sm:p-6">
             <h2 className="text-foreground font-semibold text-lg mb-4">Canvas connection</h2>
-            {profile?.canvas_token && profile?.canvas_domain ? (
+            {profile?.canvas_domain ? (
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
                   <p className="text-foreground text-sm font-medium break-all">{profile.canvas_domain}</p>

@@ -33,11 +33,11 @@ export default async function HomePage() {
   if (user) {
     const { data: profile } = await supabase
       .from("profiles")
-      .select("onboarding_complete, canvas_token")
+      .select("onboarding_complete, canvas_domain")
       .eq("id", user.id)
       .single();
 
-    if (profile?.onboarding_complete && profile?.canvas_token) {
+    if (profile?.onboarding_complete && profile?.canvas_domain) {
       redirect("/dashboard");
     }
     redirect("/onboarding");

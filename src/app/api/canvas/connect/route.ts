@@ -4,6 +4,8 @@ import { Redis } from "@upstash/redis";
 import { testCanvasConnection } from "@/lib/canvas";
 import { encrypt } from "@/lib/crypto";
 import { env } from "@/lib/env";
+import { createClient as createServiceClient } from "@supabase/supabase-js";
+import type { Database } from "@/database.types";
 import { createClient } from "@/lib/supabase/server";
 import { canvasConnectionSchema } from "@/lib/validations";
 
@@ -15,6 +17,21 @@ const ratelimit = new Ratelimit({
   limiter: Ratelimit.slidingWindow(10, "1 h"),
   prefix: "rl:canvas:connect",
 });
+
+// Never attach session cookies to the privileged client.
+function serviceClient() {
+  return createServiceClient<Database>(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY,
+    { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+export async function DELETE() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
+  const { error } = await serviceClient().from("canvas_connections").delete().eq("user_id", user.id);
+  if (error) return NextResponse.json({ error: "Could not disconnect Canvas." }, { status: 500 });
+  return new NextResponse(null, { status: 204 });
+}
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
@@ -44,13 +61,15 @@ export async function POST(req: NextRequest) {
   }
 
   const reconnecting = profile?.onboarding_complete === true;
-  const { error } = await supabase.from("profiles").upsert({
-    id: user.id,
-    canvas_domain: domain,
-    canvas_token: await encrypt(token),
-    canvas_connection_version: crypto.randomUUID(),
-    canvas_reconnect_required: false,
-    ...(reconnecting ? {} : { timezone }),
+  const service = serviceClient();
+  if (!reconnecting) {
+    const { error } = await service.from("profiles").upsert({ id: user.id, timezone });
+    if (error) return NextResponse.json({ error: "Could not save your profile." }, { status: 500 });
+  }
+  const { error } = await service.from("canvas_connections").upsert({
+    user_id: user.id, canvas_host: domain, encrypted_token: await encrypt(token),
+    connection_version: crypto.randomUUID(), reconnect_required: false,
+    last_synced_at: null, updated_at: new Date().toISOString(),
   });
   if (error) {
     return NextResponse.json({ error: "Canvas verified your token. Saving it failed. Try again." }, { status: 500 });

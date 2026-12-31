@@ -6,6 +6,17 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
+type CanvasConnection = {
+  user_id: string
+  canvas_host: string
+  encrypted_token: string
+  connection_version: string
+  reconnect_required: boolean
+  created_at: string
+  updated_at: string
+  last_synced_at: string | null
+}
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -75,6 +86,12 @@ export type Database = {
             referencedColumns: ["user_id", "id"]
           },
         ]
+      }
+      canvas_connections: {
+        Row: CanvasConnection
+        Insert: Pick<CanvasConnection, "user_id" | "canvas_host" | "encrypted_token"> & Partial<CanvasConnection>
+        Update: Partial<CanvasConnection>
+        Relationships: []
       }
       courses: {
         Row: {

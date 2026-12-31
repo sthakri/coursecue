@@ -32,11 +32,11 @@ export default async function AssignmentsPage() {
       .is("dismissed_at", null)
       .or(`is_completed.eq.false,and(is_completed.eq.true,updated_at.gte.${completedCutoff.toISOString()})`)
       .order("due_at", { ascending: true, nullsFirst: false }).order("id").range(from, to)),
-    supabase.from("profiles").select("canvas_token, canvas_domain, timezone, last_synced_at").eq("id", userId).single().throwOnError(),
+    supabase.from("profiles").select("canvas_domain, timezone, last_synced_at").eq("id", userId).single().throwOnError(),
   ]);
 
   const userTz = coerceTimezone(profile?.timezone);
-  const hasCanvas = !!(profile?.canvas_token && profile?.canvas_domain);
+  const hasCanvas = !!profile?.canvas_domain;
 
   const lastSynced = profile?.last_synced_at ? (() => {
     const diff = Math.floor((now.getTime() - new Date(profile.last_synced_at!).getTime()) / 60000);
