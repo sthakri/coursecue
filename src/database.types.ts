@@ -211,7 +211,6 @@ export type Database = {
           canvas_connection_version: string
           canvas_domain: string | null
           canvas_reconnect_required: boolean
-          canvas_token: string | null
           created_at: string
           id: string
           last_synced_at: string | null
@@ -228,7 +227,6 @@ export type Database = {
           canvas_connection_version?: string
           canvas_domain?: string | null
           canvas_reconnect_required?: boolean
-          canvas_token?: string | null
           created_at?: string
           id: string
           last_synced_at?: string | null
@@ -245,7 +243,6 @@ export type Database = {
           canvas_connection_version?: string
           canvas_domain?: string | null
           canvas_reconnect_required?: boolean
-          canvas_token?: string | null
           created_at?: string
           id?: string
           last_synced_at?: string | null

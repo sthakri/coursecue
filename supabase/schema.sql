@@ -21,7 +21,6 @@ create extension if not exists "pgcrypto";
 create table if not exists public.profiles (
   id            uuid primary key references auth.users(id) on delete cascade,
   canvas_domain text,
-  canvas_token  text,
   canvas_connection_version uuid not null default gen_random_uuid(),
   canvas_reconnect_required boolean not null default false,
   timezone      text default 'America/Chicago'
@@ -82,15 +81,14 @@ grant select (id, canvas_domain, canvas_reconnect_required, last_synced_at, time
 grant update (timezone, onboarding_complete, updated_at, quiet_hours_start, quiet_hours_end,
   nudge_frequency, stress_threshold, nudge_paused_until) on public.profiles to authenticated;
 
--- Publish status in the same transaction. Retire legacy copies on rotation or disconnect.
+-- Publish status in the same transaction. Clear status on disconnect.
 create function public.publish_canvas_status() returns trigger language plpgsql as $$
 begin
   update public.profiles set
     canvas_domain = new.canvas_host,
     canvas_connection_version = coalesce(new.connection_version, gen_random_uuid()),
     canvas_reconnect_required = coalesce(new.reconnect_required, false),
-    last_synced_at = new.last_synced_at,
-    canvas_token = case when canvas_connection_version = new.connection_version then canvas_token end
+    last_synced_at = new.last_synced_at
   where id = coalesce(new.user_id, old.user_id);
   return null;
 end;
