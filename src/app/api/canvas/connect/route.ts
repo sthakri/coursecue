@@ -67,7 +67,8 @@ export async function POST(req: NextRequest) {
     if (error) return NextResponse.json({ error: "Could not save your profile." }, { status: 500 });
   }
   const { error } = await service.from("canvas_connections").upsert({
-    user_id: user.id, canvas_host: domain, encrypted_token: await encrypt(token),
+    user_id: user.id, canvas_host: domain,
+    encrypted_token: await encrypt(token, { userId: user.id, host: domain }),
     connection_version: crypto.randomUUID(), reconnect_required: false,
     last_synced_at: null, updated_at: new Date().toISOString(),
   });

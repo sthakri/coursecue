@@ -6,7 +6,7 @@ import {
   CanvasCourse,
   CanvasAuthError,
 } from "@/lib/canvas";
-import { decryptOrRaw } from "@/lib/crypto";
+import { decrypt, encrypt, V2_PREFIX } from "@/lib/crypto";
 import { Database, TablesInsert, TablesUpdate } from "@/database.types";
 
 export type CanvasSyncResult =
@@ -126,7 +126,7 @@ export async function syncUserCanvas(
 
   if (readError) return { ok: false, reason: "db_error", message: "Could not load your Canvas connection. Try again." };
 
-  if (!connection?.encrypted_token || !connection?.canvas_host) {
+  if (!connection) {
     return {
       ok: false,
       reason: "not_connected",
@@ -147,9 +147,11 @@ export async function syncUserCanvas(
     return { ok: false, reason, message: "Reconnect Canvas with a new access token to resume assignment updates." };
   }
 
-  const token = await decryptOrRaw(storedToken);
-
-  if (!token) {
+  const context = { userId, host: domain };
+  let token: string;
+  try {
+    token = await decrypt(storedToken, context);
+  } catch {
     return requireReconnect("decrypt_failed");
   }
 
@@ -172,9 +174,12 @@ export async function syncUserCanvas(
   // user can actually see, so stamp only AFTER the writes below succeed —
   // stamping first showed "just now" over stale data when writes failed.
   async function stampLastSync(synced: number): Promise<CanvasSyncResult> {
-    const { data } = await updateConnection({
+    const values: TablesUpdate<"canvas_connections"> = {
       last_synced_at: new Date().toISOString(), reconnect_required: false,
-    }).throwOnError();
+    };
+    // Upgrade v1 only in the version-guarded success write.
+    if (!storedToken.startsWith(V2_PREFIX)) values.encrypted_token = await encrypt(token, context);
+    const { data } = await updateConnection(values).throwOnError();
     return data?.length ? { ok: true, synced } : CONNECTION_CHANGED;
   }
 

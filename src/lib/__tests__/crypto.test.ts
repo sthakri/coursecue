@@ -1,77 +1,59 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { decrypt, encrypt } from "@/lib/crypto";
 
-const { mockEnv } = vi.hoisted(() => ({
-  mockEnv: {
-    ENCRYPTION_KEY: "LJUsvkb+D/XvVIB2AKHtdcB07UGoF9WPfbhwn3xwpRw=",
-  },
-}));
+const env = vi.hoisted(() => ({ ENCRYPTION_KEY: "a".repeat(43) + "=" }));
+vi.mock("@/lib/env", () => ({ env }));
 
-vi.mock("@/lib/env", () => ({
-  env: mockEnv,
-}));
+const owner = { userId: "student", host: "school.instructure.com" };
 
-import { encrypt, decrypt, isLikelyEncrypted, decryptOrRaw } from "@/lib/crypto";
-
-describe("crypto", () => {
-  beforeEach(() => {
-    mockEnv.ENCRYPTION_KEY = "LJUsvkb+D/XvVIB2AKHtdcB07UGoF9WPfbhwn3xwpRw=";
+describe("Canvas token encryption", () => {
+  it("round-trips v2 with a fresh IV for each write", async () => {
+    const stored = await encrypt("3~fixture", owner);
+    expect(stored).toMatch(/^v2:/);
+    expect(await decrypt(stored, owner)).toBe("3~fixture");
+    expect(await encrypt("3~fixture", owner)).not.toBe(stored);
   });
 
-  describe("encrypt + decrypt", () => {
-    it("round-trips a plaintext string", async () => {
-      const plain = "3~BRtQx3h6VZMEHQ9E9kuXnye9Gv74tAKWT3NXfQTaeEXT6QM2ZczLJmF4BaMH38DR";
-      const ct = await encrypt(plain);
-      const result = await decrypt(ct);
-      expect(result).toBe(plain);
-    });
-
-    it("produces different ciphertexts for the same plaintext (random IV)", async () => {
-      const plain = "hello-world-token";
-      const ct1 = await encrypt(plain);
-      const ct2 = await encrypt(plain);
-      expect(ct1).not.toBe(ct2);
-    });
+  it.each([
+    ["another owner", { ...owner, userId: "other" }],
+    ["another host", { ...owner, host: "other.instructure.com" }],
+    ["missing context", undefined],
+  ] as const)("rejects v2 with %s", async (_, context) => {
+    const stored = await encrypt("3~fixture", owner);
+    await expect(decrypt(stored, context)).rejects.toThrow();
   });
 
-  describe("isLikelyEncrypted", () => {
-    it("returns false for short Canvas tokens", () => {
-      expect(isLikelyEncrypted("3~abc")).toBe(false);
-    });
-
-    it("returns false for Canvas tokens (digit~ prefix)", () => {
-      expect(isLikelyEncrypted("3~BRtQx3h6VZMEHQ9E9kuXnye9Gv74tAKWT3NXfQTaeEXT6QM2ZczLJmF4BaMH38DR")).toBe(false);
-    });
-
-    it("returns true for base64 ciphertext", async () => {
-      const ct = await encrypt("test-token-value");
-      expect(isLikelyEncrypted(ct)).toBe(true);
-    });
-
-    it("returns false for non-base64 strings", () => {
-      expect(isLikelyEncrypted("not-base64!!!")).toBe(false);
-    });
+  it("rejects a different encryption key", async () => {
+    const stored = await encrypt("3~fixture", owner);
+    const original = env.ENCRYPTION_KEY;
+    try {
+      env.ENCRYPTION_KEY = "b".repeat(43) + "=";
+      await expect(decrypt(stored, owner)).rejects.toThrow();
+    } finally {
+      env.ENCRYPTION_KEY = original;
+    }
   });
 
-  describe("decryptOrRaw", () => {
-    it("returns raw plaintext for unencrypted tokens", async () => {
-      const plain = "3~BRtQx3h6VZMEHQ9E9kuXnye9Gv74tAKWT3NXfQTaeEXT6QM2Zc";
-      const result = await decryptOrRaw(plain);
-      expect(result).toBe(plain);
-    });
-
-    it("decrypts encrypted tokens", async () => {
-      const plain = "3~sometokenthatworks";
-      const ct = await encrypt(plain);
-      const result = await decryptOrRaw(ct);
-      expect(result).toBe(plain);
-    });
-
-    it("returns null if decryption fails (wrong key)", async () => {
-      const plain = "3~sometokenthatworks";
-      const ct = await encrypt(plain);
-      mockEnv.ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAdiffkey!!";
-      const result = await decryptOrRaw(ct);
-      expect(result).toBeNull();
-    });
+  it("rejects tampering and a stripped or unknown version", async () => {
+    const stored = await encrypt("3~fixture", owner);
+    const payload = stored.slice(3);
+    const bytes = Buffer.from(payload, "base64");
+    bytes[12] ^= 1;
+    await expect(decrypt("v2:" + bytes.toString("base64"), owner)).rejects.toThrow();
+    await expect(decrypt(payload, owner)).rejects.toThrow();
+    await expect(decrypt("v3:" + payload, owner)).rejects.toThrow();
   });
+
+  it("reads the pre-v2 AES-GCM format with the original key derivation", async () => {
+    // Fixed v1 vector generated independently with Node createCipheriv and a synthetic key.
+    const legacy = "BwcHBwcHBwcHBwcHYEZ8qfoUZKAZmeic5f6L8zx47fzqqI9Zcg==";
+    expect(await decrypt(legacy)).toBe("3~fixture");
+    await expect(decrypt("v2:" + legacy, owner)).rejects.toThrow();
+  });
+
+  it.each(["3~plaintext", "ordinary text", "A".repeat(64), "", "v2:bad"])(
+    "rejects stored plaintext or malformed input (case %#)", async value => {
+      await expect(decrypt(value, owner)).rejects.toThrow();
+    },
+  );
 });

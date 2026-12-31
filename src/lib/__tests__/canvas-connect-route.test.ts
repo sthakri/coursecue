@@ -52,7 +52,7 @@ describe("Canvas connection route", () => {
     expect(result.status).toBe(200);
     expect(await result.json()).toEqual({ success: true, courseCount: 1, domain: "school.instructure.com", reconnecting });
     expect(mocks.check).toHaveBeenCalledWith("3~replacement", "school.instructure.com");
-    expect(mocks.encrypt).toHaveBeenCalledWith("3~replacement");
+    expect(mocks.encrypt).toHaveBeenCalledWith("3~replacement", { userId: "student", host: "school.instructure.com" });
     if (reconnecting) expect(mocks.saveProfile).not.toHaveBeenCalled();
     else expect(mocks.saveProfile).toHaveBeenCalledWith({ id: "student", timezone: "America/Chicago" });
     expect(mocks.upsert).toHaveBeenCalledWith({

@@ -2,6 +2,7 @@ import { env } from "@/lib/env";
 
 const ALGO = "AES-GCM";
 const IV_LENGTH = 12;
+const TAG_LENGTH = 16; // Web Crypto defaults to a 128-bit GCM tag.
 
 async function getKey(): Promise<CryptoKey> {
   // DO NOT CHANGE this derivation without a re-encryption migration:
@@ -15,47 +16,43 @@ async function getKey(): Promise<CryptoKey> {
   ]);
 }
 
-export async function encrypt(plaintext: string): Promise<string> {
+export const V2_PREFIX = "v2:";
+type TokenContext = { userId: string; host: string };
+
+function additionalData(context: TokenContext | undefined) {
+  if (!context?.userId || !context.host) throw new Error("Missing Canvas token context");
+  // A fixed-order tuple keeps the owner and host unambiguous.
+  return new TextEncoder().encode(JSON.stringify(["v2", context.userId, context.host]));
+}
+
+export async function encrypt(plaintext: string, context: TokenContext): Promise<string> {
   const key = await getKey();
   const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
-  const encoded = new TextEncoder().encode(plaintext);
   const cipher = await crypto.subtle.encrypt(
-    { name: ALGO, iv },
+    { name: ALGO, iv, additionalData: additionalData(context) },
     key,
-    encoded,
+    new TextEncoder().encode(plaintext),
   );
-  const buf = new Uint8Array(iv.length + cipher.byteLength);
-  buf.set(iv, 0);
-  buf.set(new Uint8Array(cipher), iv.length);
-  return Buffer.from(buf).toString("base64");
+  return V2_PREFIX + Buffer.concat([iv, new Uint8Array(cipher)]).toString("base64");
 }
 
-export async function decrypt(ciphertext: string): Promise<string> {
-  const key = await getKey();
-  const buf = Buffer.from(ciphertext, "base64");
-  const iv = buf.subarray(0, IV_LENGTH);
-  const data = buf.subarray(IV_LENGTH);
+export async function decrypt(ciphertext: string, context?: TokenContext): Promise<string> {
+  // Legacy v1 stored base64(IV || ciphertext || tag) without a prefix or AAD.
+  const v2 = ciphertext.startsWith(V2_PREFIX);
+  const payload = v2 ? ciphertext.slice(V2_PREFIX.length) : ciphertext;
+  const buf = Buffer.from(payload, "base64");
+  // Node's decoder silently skips invalid characters, including version separators.
+  if (buf.length <= IV_LENGTH + TAG_LENGTH || buf.toString("base64") !== payload) {
+    throw new Error("Invalid Canvas ciphertext");
+  }
   const plain = await crypto.subtle.decrypt(
-    { name: ALGO, iv },
-    key,
-    data,
+    {
+      name: ALGO,
+      iv: buf.subarray(0, IV_LENGTH),
+      additionalData: v2 ? additionalData(context) : undefined,
+    },
+    await getKey(),
+    buf.subarray(IV_LENGTH),
   );
   return new TextDecoder().decode(plain);
-}
-
-export function isLikelyEncrypted(token: string): boolean {
-  if (/^\d+~/.test(token)) return false;
-  if (token.length < 36) return false;
-  // Buffer.from(base64) never throws on bad input — it just decodes garbage —
-  // so the length check IS the heuristic (IV_LEN bytes + ciphertext + tag).
-  return Buffer.from(token, "base64").length > IV_LENGTH;
-}
-
-export async function decryptOrRaw(token: string): Promise<string | null> {
-  if (!isLikelyEncrypted(token)) return token;
-  try {
-    return await decrypt(token);
-  } catch {
-    return null;
-  }
 }
