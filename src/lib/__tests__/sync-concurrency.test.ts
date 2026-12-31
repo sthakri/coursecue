@@ -23,8 +23,9 @@ describe("sync preserves a concurrent completion or undo", () => {
         return query;
       },
     }) } as unknown as SupabaseClient<Database>;
-    const rows: TablesInsert<"assignments">[] = [{ user_id: "user", course_id: "course", canvas_assignment_id: 42, title: "Refreshed title", is_completed: true, updated_at: "2026-10-03T19:02:00Z" }];
-    await persistSyncPlan(client, rows, [{ id: "row", canvas_assignment_id: 42, is_completed: false, dismissed_at: null, updated_at: "2026-10-03T19:00:00Z" }]);
+    const identity = { user_id: "user", canvas_host: "school.instructure.com", canvas_course_id: 100, canvas_assignment_id: 42 };
+    const rows: TablesInsert<"assignments">[] = [{ ...identity, course_id: "course", title: "Refreshed title", is_completed: true, updated_at: "2026-10-03T19:02:00Z" }];
+    await persistSyncPlan(client, rows, [{ id: "row", ...identity, is_completed: false, dismissed_at: null, updated_at: "2026-10-03T19:00:00Z" }]);
     expect(stored.is_completed).toBe(completed);
     expect(stored.updated_at).toBe("2026-10-03T19:01:00Z");
     expect(updates[0].updated_at).toBe("2026-10-03T19:00:00Z");

@@ -28,7 +28,8 @@ function incoming(partial: Partial<Incoming> & { canvas_assignment_id: number })
 }
 
 function existing(partial: Partial<Existing> & { canvas_assignment_id: number }): Existing {
-  return { id: `row-${partial.canvas_assignment_id}`, is_completed: false, dismissed_at: null, ...partial };
+  return { user_id: USER, canvas_host: HOST, canvas_course_id: 100,
+    id: `row-${partial.canvas_assignment_id}`, is_completed: false, dismissed_at: null, ...partial };
 }
 
 const courseMap = new Map([[100, "db-course-1"]]);
@@ -44,30 +45,36 @@ describe("buildSyncPlan", () => {
     await persistSyncPlan(client, rows, [existing({ canvas_assignment_id: 7 })]);
     const identity = { user_id: USER, canvas_host: HOST, canvas_course_id: 100, course_id: "db-course-1" };
     expect(upsert).toHaveBeenCalledWith([expect.objectContaining({ ...identity, canvas_assignment_id: 8 })],
-      { onConflict: "user_id,canvas_assignment_id", ignoreDuplicates: true });
+      { onConflict: "user_id,canvas_host,canvas_course_id,canvas_assignment_id", ignoreDuplicates: true });
     expect(upsert).toHaveBeenCalledWith([expect.objectContaining(identity), expect.objectContaining(identity)],
-      { onConflict: "user_id,canvas_assignment_id" });
+      { onConflict: "user_id,canvas_host,canvas_course_id,canvas_assignment_id" });
   });
 
-  it("retains both courses in memory and blocks a conflicting legacy upsert", async () => {
+  it("upserts both courses with the same ID and keeps local completion on its course", async () => {
+    const prior = existing({ canvas_assignment_id: 1, is_completed: true });
     const { rows } = buildSyncPlan(
       [incoming({ canvas_assignment_id: 1 }), incoming({ canvas_assignment_id: 1, canvas_course_id: 200 })],
-      [], new Map([...courseMap, [200, "db-course-2"]]), USER, HOST, NOW,
+      [prior], new Map([...courseMap, [200, "db-course-2"]]), USER, HOST, NOW,
     );
-    expect(rows.map(row => row.canvas_course_id)).toEqual([100, 200]);
-    const from = vi.fn();
-    const client = { from } as unknown as Parameters<typeof persistSyncPlan>[0];
-    await expect(persistSyncPlan(client, rows, [])).rejects.toThrow("identity conflicts");
-    expect(from).not.toHaveBeenCalled();
+    expect(rows.map(r => [r.canvas_course_id, r.is_completed])).toEqual([[100, true], [200, false]]);
+    const upsert = vi.fn(() => ({ throwOnError: async () => {} }));
+    const client = { from: () => ({ upsert }) } as unknown as Parameters<typeof persistSyncPlan>[0];
+    await persistSyncPlan(client, rows, [prior]);
+    expect(upsert).toHaveBeenCalledWith([rows[1]], expect.objectContaining({ ignoreDuplicates: true }));
+    expect(upsert).toHaveBeenCalledWith([
+      expect.objectContaining({ canvas_course_id: 100 }), expect.objectContaining({ canvas_course_id: 200 }),
+    ], { onConflict: "user_id,canvas_host,canvas_course_id,canvas_assignment_id" });
   });
 
-  it.each([{ canvas_course_id: 200 }, { canvas_host: "other.instructure.com" }])(
-    "rejects a stored identity mismatch before copying local state: %o", mismatch => {
-      const prior = existing({ canvas_assignment_id: 1, is_completed: true, ...mismatch });
-      expect(() => buildSyncPlan([incoming({ canvas_assignment_id: 1 })], [prior], courseMap, USER, HOST, NOW))
-        .toThrow("identity conflicts");
-    },
-  );
+  it("keeps matching IDs on separate hosts without borrowing a dismissal", () => {
+    const item = incoming({ canvas_assignment_id: 1 });
+    const local = existing({ canvas_assignment_id: 1, dismissed_at: NOW });
+    const other = "other.instructure.com";
+    const { rows } = buildSyncPlan([item], [local], courseMap, USER, other, NOW);
+    expect(rows).toMatchObject([{ canvas_host: other, canvas_assignment_id: 1 }]);
+    expect(buildSyncPlan([item], [local], courseMap, USER, HOST, NOW).rows).toEqual([]);
+    expect(buildSyncPlan([item], [local], courseMap, "another-student", HOST, NOW).rows).toHaveLength(1);
+  });
 
   it("stamps updated_at when Canvas flips an existing row to completed", () => {
     const { rows } = buildSyncPlan(
@@ -144,7 +151,7 @@ describe("buildSyncPlan", () => {
     expect(rows).toHaveLength(0);
   });
 
-  it("keeps one row per canvas_assignment_id (Pg 21000 would fail the whole upsert batch)", () => {
+  it("upserts one row for an exact duplicate identity", () => {
     const { rows } = buildSyncPlan(
       [
         incoming({ canvas_assignment_id: 1, title: "first" }),

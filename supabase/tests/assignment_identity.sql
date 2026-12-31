@@ -23,8 +23,37 @@ begin
       and canvas_course_id = 7000000000) then raise exception 'Profile fallback failed'; end if;
   if not exists (select from public.assignments where id = 3 and canvas_host is null
       and canvas_course_id = 333) then raise exception 'Missing host lost the course ID'; end if;
-  -- Old writers and the old conflict target must still work during expansion.
-  insert into public.assignments (id, user_id, course_id, canvas_assignment_id) values (4, 1, 1, 43)
-    on conflict (user_id, canvas_assignment_id) do nothing;
+end;
+$$;
+
+-- Resolve the deliberately missing host before enforcing the contract.
+update public.assignments set canvas_host = 'resolved.invalid' where id = 3;
+\ir ../migrations/20261231_finalize_assignment_identity.sql
+
+do $$
+begin
+  insert into public.assignments (id, user_id, course_id, canvas_assignment_id, canvas_host, canvas_course_id)
+    values (4, 1, 4, 42, 'active.invalid', 200), (5, 1, 1, 42, 'other.invalid', 7000000000);
+  insert into public.assignments (id, user_id, course_id, canvas_assignment_id, canvas_host, canvas_course_id)
+    values (6, 1, 1, 42, 'active.invalid', 7000000000)
+    on conflict (user_id, canvas_host, canvas_course_id, canvas_assignment_id)
+    do update set course_id = excluded.course_id;
+
+  if (select count(*) from public.assignments where user_id = 1 and canvas_assignment_id = 42) <> 3
+     or not exists (select from public.assignments where id = 1 and user_id = 1) then
+    raise exception 'Course, host, or replay did not preserve identity';
+  end if;
+  begin
+    insert into public.assignments (id, user_id, course_id, canvas_assignment_id, canvas_course_id)
+      values (7, 1, 1, 43, 100);
+    raise exception 'Missing Canvas host accepted';
+  exception when not_null_violation then null;
+  end;
+  begin
+    insert into public.assignments (id, user_id, course_id, canvas_assignment_id, canvas_host)
+      values (8, 1, 1, 44, 'active.invalid');
+    raise exception 'Missing Canvas course accepted';
+  exception when not_null_violation then null;
+  end;
 end;
 $$;

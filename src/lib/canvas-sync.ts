@@ -28,23 +28,21 @@ const CONNECTION_CHANGED = {
   ok: false, reason: "connection_changed", message: "Your Canvas connection was updated. Try syncing again.",
 } as const;
 
-type ExistingRow = {
+const ASSIGNMENT_CONFLICT = "user_id,canvas_host,canvas_course_id,canvas_assignment_id";
+type AssignmentIdentity = Pick<TablesInsert<"assignments">,
+  "user_id" | "canvas_host" | "canvas_course_id" | "canvas_assignment_id">;
+
+function identityKey(row: AssignmentIdentity) {
+  return JSON.stringify([row.user_id, row.canvas_host, row.canvas_course_id, row.canvas_assignment_id]);
+}
+
+type ExistingRow = AssignmentIdentity & {
   id: string;
-  canvas_assignment_id: number;
-  canvas_course_id?: number | null;
-  canvas_host?: string | null;
-  course_id?: string;
   is_completed: boolean;
   dismissed_at: string | null;
   updated_at?: string;
   html_url?: string | null;
 };
-
-function sameCourse(row: ExistingRow, host: string, externalId: number, courseId: string) {
-  return (row.canvas_host == null || row.canvas_host === host)
-    && (row.canvas_course_id == null || row.canvas_course_id === externalId)
-    && (row.course_id == null || row.course_id === courseId);
-}
 
 /**
  * Pure planning step for a sync run (exported for tests):
@@ -62,29 +60,24 @@ export function buildSyncPlan(
   canvasHost: string,
   nowIso: string,
 ): { rows: TablesInsert<"assignments">[] } {
-  const existingByCanvasId = new Map(
-    existingRows.map((r) => [r.canvas_assignment_id, r])
+  const existingByIdentity = new Map(
+    existingRows.map((r) => [identityKey(r), r])
   );
 
   const rows = assignments
     .flatMap(a => {
       const courseId = courseMap.get(a.canvas_course_id);
       if (!courseId) return [];
-      const existing = existingByCanvasId.get(a.canvas_assignment_id);
-      if (existing && !sameCourse(existing, canvasHost, a.canvas_course_id, courseId)) {
-        throw new Error("Canvas assignment identity conflicts with a stored course or host.");
-      }
+      const row = { ...a, user_id: userId, canvas_host: canvasHost, course_id: courseId };
+      const existing = existingByIdentity.get(identityKey(row));
       if (existing?.dismissed_at != null) return [];
       // Canvas → completed transition: existing row was open, Canvas now
       // reports submitted. Locally-completed rows skip this — the complete
       // route already stamped updated_at for them.
       const canvasCompleted = a.is_completed && !!existing && !existing.is_completed;
       return [{
-        ...a,
+        ...row,
         is_completed: a.is_completed || !!existing?.is_completed,
-        user_id: userId,
-        canvas_host: canvasHost,
-        course_id: courseId,
         ...(canvasCompleted ? { updated_at: nowIso } : {}),
       }];
     });
@@ -226,20 +219,21 @@ export async function syncUserCanvas(
     // (d) stamp updated_at when Canvas is what flips a row to completed.
     const existingRows = await readAllPages((from, to) => serviceClient
       .from("assignments")
-      .select("id, course_id, canvas_host, canvas_course_id, canvas_assignment_id, is_completed, dismissed_at, updated_at, html_url")
+      .select("id, user_id, canvas_host, canvas_course_id, canvas_assignment_id, is_completed, dismissed_at, updated_at, html_url")
       .eq("user_id", userId).order("id").range(from, to));
 
     // Upgrade legacy quiz/discussion identities only when the actual Canvas URL matches.
     // This preserves that item's status without borrowing another assignment's state.
     for (const assignment of assignments.filter(a => a.canvas_assignment_id < 0 && a.html_url)) {
-      if (existingRows.some(row => row.canvas_assignment_id === assignment.canvas_assignment_id)) continue;
-      const courseId = courseMap.get(assignment.canvas_course_id);
-      if (!courseId) continue;
-      const legacy = existingRows.find(row => row.canvas_assignment_id > 0 && row.html_url === assignment.html_url
-        && sameCourse(row, domain, assignment.canvas_course_id, courseId));
+      if (!courseMap.has(assignment.canvas_course_id)) continue;
+      const inCourse = (row: ExistingRow) =>
+        row.canvas_host === domain && row.canvas_course_id === assignment.canvas_course_id;
+      if (existingRows.some(row => inCourse(row) && row.canvas_assignment_id === assignment.canvas_assignment_id)) continue;
+      const legacy = existingRows.find(row => inCourse(row) && row.canvas_assignment_id > 0 && row.html_url === assignment.html_url);
       if (!legacy) continue;
       await serviceClient.from("assignments").update({ canvas_assignment_id: assignment.canvas_assignment_id })
-        .eq("id", legacy.id).eq("user_id", userId).eq("canvas_assignment_id", legacy.canvas_assignment_id)
+        .eq("id", legacy.id).eq("user_id", userId).eq("canvas_host", domain)
+        .eq("canvas_course_id", assignment.canvas_course_id).eq("canvas_assignment_id", legacy.canvas_assignment_id)
         .throwOnError();
       legacy.canvas_assignment_id = assignment.canvas_assignment_id;
     }
@@ -272,28 +266,24 @@ export async function syncUserCanvas(
 export async function persistSyncPlan(
   client: SupabaseClient<Database>, rows: TablesInsert<"assignments">[], existingRows: ExistingRow[],
 ): Promise<void> {
-  const existing = new Map(existingRows.map(row => [row.canvas_assignment_id, row]));
-  // Until the key expands, reject ambiguous writes before sending even the first batch.
-  if (new Set(rows.map(row => row.canvas_assignment_id)).size !== rows.length) {
-    throw new Error("Canvas assignment identity conflicts across courses.");
-  }
+  const existing = new Map(existingRows.map(row => [identityKey(row), row]));
   for (let offset = 0; offset < rows.length; offset += 100) {
     const batch = rows.slice(offset, offset + 100);
-    const fresh = batch.filter(row => !existing.has(row.canvas_assignment_id));
+    const fresh = batch.filter(row => !existing.has(identityKey(row)));
     for (const group of partitionForUpsert(fresh)) {
       if (group.length) await client.from("assignments").upsert(group,
-        { onConflict: "user_id,canvas_assignment_id", ignoreDuplicates: true }).throwOnError();
+        { onConflict: ASSIGNMENT_CONFLICT, ignoreDuplicates: true }).throwOnError();
     }
     const metadata = batch.map(row => {
       const { is_completed, updated_at, ...fields } = row;
       void is_completed; void updated_at;
       return fields;
     });
-    await client.from("assignments").upsert(metadata, { onConflict: "user_id,canvas_assignment_id" }).throwOnError();
-    const transitions = batch.filter(row => row.updated_at && existing.get(row.canvas_assignment_id)?.updated_at);
+    await client.from("assignments").upsert(metadata, { onConflict: ASSIGNMENT_CONFLICT }).throwOnError();
+    const transitions = batch.filter(row => row.updated_at && existing.get(identityKey(row))?.updated_at);
     for (let i = 0; i < transitions.length; i += 5) {
       await Promise.all(transitions.slice(i, i + 5).map(row => {
-        const before = existing.get(row.canvas_assignment_id)!;
+        const before = existing.get(identityKey(row))!;
         return client.from("assignments").update({ is_completed: true, updated_at: row.updated_at })
           .eq("id", before.id).eq("user_id", row.user_id).eq("updated_at", before.updated_at!)
           .eq("is_completed", false).is("dismissed_at", null).throwOnError();
