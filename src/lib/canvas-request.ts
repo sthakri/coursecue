@@ -21,13 +21,63 @@ export function isPublicAddress(address: string): boolean {
     family === 6 && globalV6.check(address, "ipv6") && !blocked.check(address, "ipv6");
 }
 
-/** Resolve and validate the very addresses used by the socket, preventing DNS rebinding.
- * Native HTTPS does not follow redirects. Keep the original hostname for TLS verification. */
+const retryable = new Set([429, 500, 502, 503, 504]);
+const maxAttempts = 3;
+const maxRetryAfterMs = 30_000;
+
+function retryDelay(header: string | null, attempt: number): number {
+  const backoff = 500 * 2 ** attempt;
+  const jitter = Math.floor(Math.random() * 250);
+  let wait = 0;
+  if (header) {
+    const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+    if (delay > 0) wait = Math.min(delay, maxRetryAfterMs);
+  }
+  return Math.max(wait, backoff + jitter);
+}
+
+// Match the course batch size across overlapping syncs in this process.
+const hostLimit = 5;
+const hosts = new Map<string, { active: number; waiting: Array<() => void> }>();
+
+async function requestWithHostLimit(target: URL, token: string): Promise<Response> {
+  const host = target.hostname;
+  const pool = hosts.get(host) ?? { active: 0, waiting: [] };
+  hosts.set(host, pool);
+  if (pool.active >= hostLimit) {
+    await new Promise<void>(resolve => pool.waiting.push(resolve));
+  } else {
+    pool.active++;
+  }
+  try {
+    return await requestOnce(target, token);
+  } finally {
+    // Hand the occupied slot directly to the oldest waiter.
+    const next = pool.waiting.shift();
+    if (next) next();
+    else {
+      pool.active--;
+      if (pool.active === 0) hosts.delete(host);
+    }
+  }
+}
+
 export async function canvasRequest(url: string, token: string): Promise<Response> {
   const target = new URL(url);
   if (target.protocol !== "https:" || target.username || target.password || (target.port && target.port !== "443")) {
     throw new Error("Canvas requires a standard HTTPS address");
   }
+  for (let attempt = 0; ; attempt++) {
+    const response = await requestWithHostLimit(target, token);
+    if (!retryable.has(response.status) || attempt + 1 >= maxAttempts) return response;
+    const delay = retryDelay(response.headers.get("Retry-After"), attempt);
+    await new Promise(resolve => setTimeout(resolve, delay));
+  }
+}
+
+/** Resolve and validate the very addresses used by the socket, preventing DNS rebinding.
+ * Native HTTPS does not follow redirects. Keep the original hostname for TLS verification. */
+function requestOnce(target: URL, token: string): Promise<Response> {
   return new Promise((resolve, reject) => {
     const req = request(target, {
       agent: false,
