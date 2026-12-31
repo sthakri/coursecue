@@ -41,6 +41,7 @@ export const canvasSync = schedules.task({
     console.log(`[canvas-sync] syncing ${userIds.length} user(s)`)
 
     let ok = 0
+    let partial = 0
     let expired = 0
     let skipped = 0
     let failed = 0
@@ -53,6 +54,10 @@ export const canvasSync = schedules.task({
           const r = await syncUserCanvas(serviceClient, userId, "scheduled")
           if (r.ok) {
             ok++
+            return
+          }
+          if (r.reason === "partial") {
+            partial++
             return
           }
           // Disconnected or flagged for reconnect after enumeration.
@@ -77,8 +82,8 @@ export const canvasSync = schedules.task({
       })
     }
 
-    console.log(`[canvas-sync] done: users=${userIds.length} ok=${ok} expired=${expired} skipped=${skipped} failed=${failed}`)
-    return { users: userIds.length, ok, expired, skipped, failed }
+    console.log(`[canvas-sync] done: users=${userIds.length} ok=${ok} partial=${partial} expired=${expired} skipped=${skipped} failed=${failed}`)
+    return { users: userIds.length, ok, partial, expired, skipped, failed }
   },
 })
 

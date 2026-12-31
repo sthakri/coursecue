@@ -87,9 +87,28 @@ describe("scheduled Canvas sync", () => {
     const request = vi.fn();
     vi.stubGlobal("fetch", request);
 
-    await expect(run()).resolves.toEqual({ users: 1, ok: 0, expired: 0, skipped: 1, failed: 0 });
+    await expect(run()).resolves.toEqual({ users: 1, ok: 0, partial: 0, expired: 0, skipped: 1, failed: 0 });
     expect(request).not.toHaveBeenCalled();
     expect(profile.reconnect_required).toBe(true);
+  });
+
+  it.each([403, 200])("counts course access HTTP %i and stamps only complete runs", async status => {
+    const { client, profile } = connection();
+    const lastSync = profile.last_synced_at;
+    createServerClient.mockReturnValue(client);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json([{ id: 1, name: "Course" }]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([], { status })));
+
+    const counts = await run();
+    if (status === 403) {
+      expect(counts).toMatchObject({ ok: 0, partial: 1, failed: 0, expired: 0, skipped: 0 });
+      expect(profile.last_synced_at).toBe(lastSync);
+    } else {
+      expect(counts).toMatchObject({ ok: 1, partial: 0 });
+      expect(profile.last_synced_at).not.toBe(lastSync);
+    }
   });
 
   it("still syncs a healthy connection and records its success", async () => {
