@@ -28,6 +28,8 @@ export type Database = {
       assignments: {
         Row: {
           canvas_assignment_id: number
+          canvas_course_id: number | null
+          canvas_host: string | null
           course_id: string
           created_at: string
           dismissed_at: string | null
@@ -45,6 +47,8 @@ export type Database = {
         }
         Insert: {
           canvas_assignment_id: number
+          canvas_course_id?: number | null
+          canvas_host?: string | null
           course_id: string
           created_at?: string
           dismissed_at?: string | null
@@ -62,6 +66,8 @@ export type Database = {
         }
         Update: {
           canvas_assignment_id?: number
+          canvas_course_id?: number | null
+          canvas_host?: string | null
           course_id?: string
           created_at?: string
           dismissed_at?: string | null

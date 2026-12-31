@@ -138,6 +138,8 @@ create table if not exists public.assignments (
   id                   uuid primary key default gen_random_uuid(),
   user_id              uuid not null references auth.users(id) on delete cascade,
   course_id            uuid not null,
+  canvas_host          text,
+  canvas_course_id     bigint,
   canvas_assignment_id bigint not null,
   title                text not null,
   due_at               timestamptz,
