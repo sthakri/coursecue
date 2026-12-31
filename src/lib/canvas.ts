@@ -216,6 +216,11 @@ export function plannerItemToAssignment(item: unknown, domain: string): CanvasAs
   };
 }
 
+// Fetch and planning each cover one owner on one Canvas host.
+export function dedupeCoursework<T extends { canvas_course_id: number; canvas_assignment_id: number }>(items: T[]): T[] {
+  return [...new Map(items.map(item => [`${item.canvas_course_id}:${item.canvas_assignment_id}`, item])).values()];
+}
+
 export async function getCanvasAssignments(
   token: string,
   domain: string,
@@ -259,7 +264,7 @@ export async function getCanvasAssignments(
     }));
     assignments.push(...batches.flat());
   }
-  return [...new Map(assignments.map(item => [item.canvas_assignment_id, item])).values()];
+  return dedupeCoursework(assignments);
 }
 
 export async function testCanvasConnection(

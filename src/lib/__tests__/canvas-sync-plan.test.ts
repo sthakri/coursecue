@@ -4,9 +4,10 @@ import { describe, it, expect, vi } from "vitest";
 // time. buildSyncPlan is pure, so stub env out (same pattern as crypto.test).
 vi.mock("@/lib/env", () => ({ env: {} }));
 
-import { buildSyncPlan, partitionForUpsert } from "@/lib/canvas-sync";
+import { buildSyncPlan, persistSyncPlan, partitionForUpsert } from "@/lib/canvas-sync";
 
 const NOW = "2026-09-11T12:00:00.000Z";
+const HOST = "school.instructure.com";
 const USER = "user-1";
 
 type Incoming = Parameters<typeof buildSyncPlan>[0][number];
@@ -33,12 +34,48 @@ function existing(partial: Partial<Existing> & { canvas_assignment_id: number })
 const courseMap = new Map([[100, "db-course-1"]]);
 
 describe("buildSyncPlan", () => {
+  it("includes the verified host and external course ID on fresh and refresh rows", async () => {
+    const { rows } = buildSyncPlan(
+      [incoming({ canvas_assignment_id: 7 }), incoming({ canvas_assignment_id: 8 })],
+      [existing({ canvas_assignment_id: 7 })], courseMap, USER, HOST, NOW,
+    );
+    const upsert = vi.fn(() => ({ throwOnError: async () => {} }));
+    const client = { from: () => ({ upsert }) } as unknown as Parameters<typeof persistSyncPlan>[0];
+    await persistSyncPlan(client, rows, [existing({ canvas_assignment_id: 7 })]);
+    const identity = { user_id: USER, canvas_host: HOST, canvas_course_id: 100, course_id: "db-course-1" };
+    expect(upsert).toHaveBeenCalledWith([expect.objectContaining({ ...identity, canvas_assignment_id: 8 })],
+      { onConflict: "user_id,canvas_assignment_id", ignoreDuplicates: true });
+    expect(upsert).toHaveBeenCalledWith([expect.objectContaining(identity), expect.objectContaining(identity)],
+      { onConflict: "user_id,canvas_assignment_id" });
+  });
+
+  it("retains both courses in memory and blocks a conflicting legacy upsert", async () => {
+    const { rows } = buildSyncPlan(
+      [incoming({ canvas_assignment_id: 1 }), incoming({ canvas_assignment_id: 1, canvas_course_id: 200 })],
+      [], new Map([...courseMap, [200, "db-course-2"]]), USER, HOST, NOW,
+    );
+    expect(rows.map(row => row.canvas_course_id)).toEqual([100, 200]);
+    const from = vi.fn();
+    const client = { from } as unknown as Parameters<typeof persistSyncPlan>[0];
+    await expect(persistSyncPlan(client, rows, [])).rejects.toThrow("identity conflicts");
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it.each([{ canvas_course_id: 200 }, { canvas_host: "other.instructure.com" }])(
+    "rejects a stored identity mismatch before copying local state: %o", mismatch => {
+      const prior = existing({ canvas_assignment_id: 1, is_completed: true, ...mismatch });
+      expect(() => buildSyncPlan([incoming({ canvas_assignment_id: 1 })], [prior], courseMap, USER, HOST, NOW))
+        .toThrow("identity conflicts");
+    },
+  );
+
   it("stamps updated_at when Canvas flips an existing row to completed", () => {
     const { rows } = buildSyncPlan(
       [incoming({ canvas_assignment_id: 1, is_completed: true })],
       [existing({ canvas_assignment_id: 1, is_completed: false })],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(rows).toHaveLength(1);
@@ -52,6 +89,7 @@ describe("buildSyncPlan", () => {
       [existing({ canvas_assignment_id: 1, is_completed: true })],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(rows[0].updated_at).toBeUndefined();
@@ -63,6 +101,7 @@ describe("buildSyncPlan", () => {
       [existing({ canvas_assignment_id: 1, is_completed: true })],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(rows[0].is_completed).toBe(true);
@@ -75,6 +114,7 @@ describe("buildSyncPlan", () => {
       [existing({ canvas_assignment_id: 1, dismissed_at: NOW })],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(plan).toEqual({ rows: [] });
@@ -86,6 +126,7 @@ describe("buildSyncPlan", () => {
       [existing({ canvas_assignment_id: 1, dismissed_at: NOW })],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(plan).toEqual({ rows: [] });
@@ -97,6 +138,7 @@ describe("buildSyncPlan", () => {
       [],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(rows).toHaveLength(0);
@@ -111,6 +153,7 @@ describe("buildSyncPlan", () => {
       [],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(rows).toHaveLength(1);
@@ -133,6 +176,7 @@ describe("partitionForUpsert", () => {
       [existing({ canvas_assignment_id: 1, is_completed: false })],
       courseMap,
       USER,
+      HOST,
       NOW
     );
     expect(rows).toHaveLength(2);

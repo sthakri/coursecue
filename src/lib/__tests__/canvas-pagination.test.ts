@@ -4,6 +4,15 @@ import { CanvasAuthError, fetchAllPages, getCanvasAssignments } from "@/lib/canv
 
 const HOST = "https://school.instructure.com";
 
+it("keeps a repeated Canvas ID from separate courses through fetch", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([
+    { course_id: 1, plannable_type: "assignment", plannable_id: 91, plannable: { title: "Visible exam" } },
+    { course_id: 2, plannable_type: "assignment", plannable_id: 91, plannable: { title: "Visible exam" } },
+  ])));
+  const items = await getCanvasAssignments("tok", "school.instructure.com");
+  expect(items.map(item => item.canvas_course_id)).toEqual([1, 2]);
+});
+
 it("keeps planner coursework when a listed course forbids its assignments endpoint", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([
     { course_id: 1, plannable_type: "assignment", plannable_id: 91, plannable: { title: "Visible exam" } },
