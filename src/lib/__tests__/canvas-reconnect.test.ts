@@ -1,18 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database, TablesUpdate } from "@/database.types";
-import { encrypt } from "@/lib/crypto";
+import { decrypt, encrypt } from "@/lib/crypto";
 import { syncUserCanvas } from "@/lib/canvas-sync";
 
-vi.mock("@/lib/env", () => ({ env: { ENCRYPTION_KEY: "a".repeat(32) } }));
+vi.mock("@/lib/env", () => ({ env: { ENCRYPTION_KEY: "a".repeat(43) + "=" } }));
 vi.mock("@/lib/canvas-request", () => ({ canvasRequest: (...args: Parameters<typeof fetch>) => fetch(...args) }));
+
+const context = { userId: "student", host: "school.instructure.com" };
+const legacy = "BwcHBwcHBwcHBwcHYEZ8qfoUZKAZmeic5f6L8zx47fzqqI9Zcg==";
 
 function connection() {
   const profile = {
-    user_id: "student",
+    user_id: context.userId,
     connection_version: "f7d1b8b3-9dd6-4a46-9d08-8addcd318ebc",
-    canvas_host: "school.instructure.com",
-    encrypted_token: "3~old",
+    canvas_host: context.host,
+    encrypted_token: legacy,
     reconnect_required: false,
     last_synced_at: "2026-11-29T07:00:00.000Z",
   };
@@ -49,6 +52,40 @@ const rejected = () => new Response(null, { status: 401, headers: { "WWW-Authent
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("persistent Canvas connection state", () => {
+  it("upgrades v1 in the successful sync write and binds it to this connection", async () => {
+    const { client, profile } = connection();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+
+    await expect(syncUserCanvas(client, profile.user_id)).resolves.toEqual({ ok: true, synced: 0 });
+    expect(profile.encrypted_token).toMatch(/^v2:/);
+    expect(await decrypt(profile.encrypted_token, context)).toBe("3~fixture");
+  });
+
+  it.each(["plaintext", "wrong host"])("requires reconnect before any Canvas request for %s", async scenario => {
+    const { client, profile } = connection();
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    profile.encrypted_token = scenario === "plaintext" ? "3~old"
+      : await encrypt("3~other", { ...context, host: "other.instructure.com" });
+
+    await expect(syncUserCanvas(client, profile.user_id)).resolves.toMatchObject({ reason: "decrypt_failed" });
+    expect(profile.reconnect_required).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite a replacement during a successful v1 fetch", async () => {
+    const { client, profile } = connection();
+    const replacement = await encrypt("3~new", context);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      profile.encrypted_token = replacement;
+      profile.connection_version = crypto.randomUUID();
+      return Response.json([]);
+    }));
+
+    await expect(syncUserCanvas(client, profile.user_id)).resolves.toMatchObject({ reason: "connection_changed" });
+    expect(profile.encrypted_token).toBe(replacement);
+  });
+
   it("records a rejected token without advancing the last successful sync", async () => {
     const { client, profile } = connection();
     const lastSync = profile.last_synced_at;
@@ -57,6 +94,7 @@ describe("persistent Canvas connection state", () => {
     await expect(syncUserCanvas(client, profile.user_id)).resolves.toMatchObject({ reason: "token_expired" });
     expect(profile.reconnect_required).toBe(true);
     expect(profile.last_synced_at).toBe(lastSync);
+    expect(profile.encrypted_token).toBe(legacy);
   });
 
   it("leaves connection state alone during an outage", async () => {
@@ -71,7 +109,8 @@ describe("persistent Canvas connection state", () => {
   it("decrypts the private connection and clears reconnect status after sync", async () => {
     const { client, profile } = connection();
     const lastSync = profile.last_synced_at;
-    profile.encrypted_token = await encrypt("3~replacement");
+    const stored = await encrypt("3~replacement", context);
+    profile.encrypted_token = stored;
     profile.reconnect_required = true;
     const request = vi.fn(async () => Response.json([]));
     vi.stubGlobal("fetch", request);
@@ -80,6 +119,7 @@ describe("persistent Canvas connection state", () => {
     expect(request).toHaveBeenCalledWith(expect.stringContaining(profile.canvas_host), "3~replacement");
     expect(profile.reconnect_required).toBe(false);
     expect(profile.last_synced_at).not.toBe(lastSync);
+    expect(profile.encrypted_token).toBe(stored);
   });
 
   it("does not flag a replacement token when an older sync finishes", async () => {
