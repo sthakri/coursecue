@@ -21,10 +21,10 @@ export default async function DashboardLayout({
   // sees an empty dashboard with no way forward. Send them through the wizard.
   const { data: profile } = await supabase
     .from("profiles")
-    .select("onboarding_complete, canvas_token, canvas_reconnect_required")
+    .select("onboarding_complete, canvas_domain, canvas_reconnect_required")
     .eq("id", user.id)
     .maybeSingle().throwOnError();
-  if (!profile?.onboarding_complete || !profile?.canvas_token) redirect("/onboarding");
+  if (!profile?.onboarding_complete || !profile?.canvas_domain) redirect("/onboarding");
 
   const initial = user.email?.charAt(0).toUpperCase() ?? "?";
 

@@ -27,7 +27,7 @@ export default async function DashboardPage() {
       .eq("user_id", userId)
       .eq("is_completed", false)
       .is("dismissed_at", null).order("id").range(from, to)),
-    supabase.from("profiles").select("canvas_token, canvas_domain, timezone, last_synced_at").eq("id", userId).single().throwOnError(),
+    supabase.from("profiles").select("canvas_domain, timezone, last_synced_at").eq("id", userId).single().throwOnError(),
   ]);
 
   const userTz = coerceTimezone(profile?.timezone);
@@ -46,7 +46,7 @@ export default async function DashboardPage() {
   const totalCount = (assignments ?? []).length;
   const overdueCount = (assignments ?? []).filter((a) => a.due_at && new Date(a.due_at) < now).length;
   const dueThisWeekCount = (assignments ?? []).filter((a) => a.due_at && new Date(a.due_at) >= now && new Date(a.due_at) <= weekFromNow).length;
-  const hasCanvas = !!(profile?.canvas_token && profile?.canvas_domain);
+  const hasCanvas = !!profile?.canvas_domain;
 
   const lastSynced = profile?.last_synced_at ? (() => {
     const diff = Math.floor((now.getTime() - new Date(profile.last_synced_at!).getTime()) / 60000);

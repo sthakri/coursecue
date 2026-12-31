@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { POST } from "@/app/api/canvas/connect/route";
+import { DELETE, POST } from "@/app/api/canvas/connect/route";
 
-const mocks = vi.hoisted(() => ({ getUser: vi.fn(), readProfile: vi.fn(), upsert: vi.fn(), check: vi.fn(), encrypt: vi.fn(), limit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getUser: vi.fn(), readProfile: vi.fn(), saveProfile: vi.fn(), eq: vi.fn(), upsert: vi.fn(), check: vi.fn(), encrypt: vi.fn(), limit: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/canvas", () => ({ testCanvasConnection: mocks.check }));
 vi.mock("@/lib/crypto", () => ({ encrypt: mocks.encrypt }));
@@ -11,9 +11,19 @@ vi.mock("@upstash/redis", () => ({ Redis: class {} }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({
   auth: { getUser: mocks.getUser },
   from: () => ({
-    select: () => ({ eq: () => ({ maybeSingle: mocks.readProfile }) }),
-    upsert: mocks.upsert,
+    select: (fields: string) => {
+      expect(fields).toBe("onboarding_complete");
+      return { eq: () => ({ maybeSingle: mocks.readProfile }) };
+    },
   }),
+}) }));
+
+vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({
+  from: (table: string) => {
+    if (table === "profiles") return { upsert: mocks.saveProfile };
+    expect(table).toBe("canvas_connections");
+    return { upsert: mocks.upsert, delete: () => ({ eq: mocks.eq }) };
+  },
 }) }));
 
 const body = { domain: " https://School.Instructure.com/ ", token: " 3~replacement\n", timezone: "America/Chicago" };
@@ -30,6 +40,7 @@ beforeEach(() => {
   mocks.readProfile.mockResolvedValue({ data: null, error: null });
   mocks.check.mockResolvedValue({ success: true, courseCount: 1 });
   mocks.encrypt.mockResolvedValue("ciphertext");
+  mocks.saveProfile.mockResolvedValue({ error: null });
   mocks.upsert.mockResolvedValue({ error: null });
 });
 
@@ -42,11 +53,22 @@ describe("Canvas connection route", () => {
     expect(await result.json()).toEqual({ success: true, courseCount: 1, domain: "school.instructure.com", reconnecting });
     expect(mocks.check).toHaveBeenCalledWith("3~replacement", "school.instructure.com");
     expect(mocks.encrypt).toHaveBeenCalledWith("3~replacement");
+    if (reconnecting) expect(mocks.saveProfile).not.toHaveBeenCalled();
+    else expect(mocks.saveProfile).toHaveBeenCalledWith({ id: "student", timezone: "America/Chicago" });
     expect(mocks.upsert).toHaveBeenCalledWith({
-      id: "student", canvas_domain: "school.instructure.com", canvas_token: "ciphertext", canvas_reconnect_required: false,
-      canvas_connection_version: expect.stringMatching(/^[a-f0-9-]{36}$/),
-      ...(reconnecting ? {} : { timezone: "America/Chicago" }),
+      user_id: "student", canvas_host: "school.instructure.com", encrypted_token: "ciphertext",
+      connection_version: expect.stringMatching(/^[a-f0-9-]{36}$/), reconnect_required: false,
+      last_synced_at: null, updated_at: expect.any(String),
     });
+  });
+
+  it("disconnects only the authenticated owner", async () => {
+    mocks.eq.mockResolvedValue({ error: null });
+    expect((await DELETE()).status).toBe(204);
+    expect(mocks.eq).toHaveBeenCalledWith("user_id", "student");
+    mocks.getUser.mockResolvedValue({ data: { user: null } });
+    expect((await DELETE()).status).toBe(401);
+    expect(mocks.eq).toHaveBeenCalledTimes(1);
   });
 
   it("leaves saved credentials untouched when Canvas rejects the replacement", async () => {

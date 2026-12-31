@@ -32,12 +32,11 @@ export const canvasSync = schedules.task({
       },
     )
 
-    const profiles = await readAllPages((from, to) => serviceClient
-      .from("profiles").select("id")
-      .not("canvas_token", "is", null).not("canvas_domain", "is", null)
-      .order("id").range(from, to))
+    const connections = await readAllPages((from, to) => serviceClient
+      .from("canvas_connections").select("user_id")
+      .order("user_id").range(from, to))
 
-    const userIds = (profiles ?? []).map((p) => p.id)
+    const userIds = connections.map((connection) => connection.user_id)
     console.log(`[canvas-sync] syncing ${userIds.length} user(s)`)
 
     let ok = 0
