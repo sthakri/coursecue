@@ -72,7 +72,8 @@ create table if not exists public.courses (
   is_active        boolean not null default true,
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
-  unique (user_id, canvas_course_id)
+  unique (user_id, canvas_course_id),
+  unique (user_id, id)
 );
 
 alter table public.courses enable row level security;
@@ -100,7 +101,7 @@ create policy "courses: owner delete"
 create table if not exists public.assignments (
   id                   uuid primary key default gen_random_uuid(),
   user_id              uuid not null references auth.users(id) on delete cascade,
-  course_id            uuid not null references public.courses(id) on delete cascade,
+  course_id            uuid not null,
   canvas_assignment_id bigint not null,
   title                text not null,
   due_at               timestamptz,
@@ -113,7 +114,10 @@ create table if not exists public.assignments (
   dismissed_at         timestamptz,
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now(),
-  unique (user_id, canvas_assignment_id)
+  unique (user_id, canvas_assignment_id),
+  unique (user_id, id),
+  constraint assignments_course_id_fkey foreign key (user_id, course_id)
+    references public.courses(user_id, id) on delete cascade
 );
 
 create index if not exists assignments_user_active_due
@@ -212,9 +216,11 @@ create policy "productive_windows: owner delete"
 create table if not exists public.nudge_logs (
   id             uuid primary key default gen_random_uuid(),
   user_id        uuid not null references public.profiles(id) on delete cascade,
-  assignment_id  uuid references public.assignments(id) on delete cascade,
+  assignment_id  uuid,
   nudge_type     text not null check (nudge_type in ('productive_window', '12h', '6h', '1h', 'overdue', 'token_expired')),
-  sent_at        timestamptz not null default now()
+  sent_at        timestamptz not null default now(),
+  constraint nudge_logs_assignment_id_fkey foreign key (user_id, assignment_id)
+    references public.assignments(user_id, id) on delete cascade
 );
 
 -- Unique index: each assignment can only receive each nudge type once.
@@ -232,19 +238,6 @@ alter table public.nudge_logs enable row level security;
 
 create policy "nudge_logs: owner select"
   on public.nudge_logs for select
-  using (auth.uid() = user_id);
-
-create policy "nudge_logs: owner insert"
-  on public.nudge_logs for insert
-  with check (auth.uid() = user_id);
-
-create policy "nudge_logs: owner update"
-  on public.nudge_logs for update
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-create policy "nudge_logs: owner delete"
-  on public.nudge_logs for delete
   using (auth.uid() = user_id);
 
 -- ============================================================
