@@ -3,14 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Database, TablesUpdate } from "@/database.types";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { syncUserCanvas } from "@/lib/canvas-sync";
+import { canvasSync } from "@/trigger/canvas-sync";
 
+const createServerClient = vi.hoisted(() => vi.fn());
+vi.mock("@supabase/ssr", () => ({ createServerClient }));
+vi.mock("@trigger.dev/sdk", () => ({ queue: vi.fn(), schedules: { task: (config: unknown) => config } }));
+vi.mock("@/lib/webpush", () => ({ sendPushNotification: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: { ENCRYPTION_KEY: "a".repeat(43) + "=" } }));
 vi.mock("@/lib/canvas-request", () => ({ canvasRequest: (...args: Parameters<typeof fetch>) => fetch(...args) }));
 
 const context = { userId: "student", host: "school.instructure.com" };
 const legacy = "BwcHBwcHBwcHBwcHYEZ8qfoUZKAZmeic5f6L8zx47fzqqI9Zcg==";
 
-function connection() {
+function connection(afterListing?: () => void) {
   const profile = {
     user_id: context.userId,
     connection_version: "f7d1b8b3-9dd6-4a46-9d08-8addcd318ebc",
@@ -20,14 +25,20 @@ function connection() {
     last_synced_at: "2026-11-29T07:00:00.000Z",
   };
   function profileQuery(values?: TablesUpdate<"canvas_connections">) {
-    const filters = new Map<keyof typeof profile, string>();
+    const filters = new Map<keyof typeof profile, string | boolean>();
     function matches() {
       return [...filters].every(([column, value]) => profile[column] === value);
     }
     const query = {
-      eq: (column: keyof typeof profile, value: string) => {
+      eq: (column: keyof typeof profile, value: string | boolean) => {
         filters.set(column, value);
         return query;
+      },
+      order: () => query,
+      range: () => {
+        const data = matches() ? [{ user_id: profile.user_id }] : [];
+        afterListing?.();
+        return { data, error: null };
       },
       maybeSingle: () => ({
         data: matches() ? { ...profile } : null, error: null,
@@ -50,6 +61,49 @@ function connection() {
 const rejected = () => new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("scheduled Canvas sync", () => {
+  // Run the real scheduled task with the same connection store used by manual sync.
+  const run = () => (canvasSync as unknown as { run: () => Promise<unknown> }).run();
+
+  it("skips an expired connection on later schedules without contacting Canvas", async () => {
+    const { client, profile, from } = connection();
+    const request = vi.fn(async () => rejected());
+    vi.stubGlobal("fetch", request);
+    await syncUserCanvas(client, profile.user_id);
+    expect(profile.reconnect_required).toBe(true);
+    request.mockClear();
+    from.mockClear();
+    createServerClient.mockReturnValue(client);
+
+    await expect(run()).resolves.toMatchObject({ users: 0, ok: 0, expired: 0, failed: 0 });
+    expect(from).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a queued connection flagged after selection without counting another failure", async () => {
+    const { client, profile } = connection(() => { profile.reconnect_required = true; });
+    createServerClient.mockReturnValue(client);
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+
+    await expect(run()).resolves.toEqual({ users: 1, ok: 0, expired: 0, skipped: 1, failed: 0 });
+    expect(request).not.toHaveBeenCalled();
+    expect(profile.reconnect_required).toBe(true);
+  });
+
+  it("still syncs a healthy connection and records its success", async () => {
+    const { client, profile } = connection();
+    const lastSync = profile.last_synced_at;
+    createServerClient.mockReturnValue(client);
+    const request = vi.fn(async () => Response.json([]));
+    vi.stubGlobal("fetch", request);
+
+    await expect(run()).resolves.toMatchObject({ users: 1, ok: 1, expired: 0, failed: 0 });
+    expect(request).toHaveBeenCalled();
+    expect(profile.last_synced_at).not.toBe(lastSync);
+  });
+});
 
 describe("persistent Canvas connection state", () => {
   it("upgrades v1 in the successful sync write and binds it to this connection", async () => {

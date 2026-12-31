@@ -34,6 +34,7 @@ export const canvasSync = schedules.task({
 
     const connections = await readAllPages((from, to) => serviceClient
       .from("canvas_connections").select("user_id")
+      .eq("reconnect_required", false)
       .order("user_id").range(from, to))
 
     const userIds = connections.map((connection) => connection.user_id)
@@ -41,6 +42,7 @@ export const canvasSync = schedules.task({
 
     let ok = 0
     let expired = 0
+    let skipped = 0
     let failed = 0
 
     // Small chunks: bounded Canvas API concurrency, no thundering herd.
@@ -48,9 +50,14 @@ export const canvasSync = schedules.task({
       const chunk = userIds.slice(i, i + 5)
       const results = await Promise.allSettled(
         chunk.map(async (userId) => {
-          const r = await syncUserCanvas(serviceClient, userId)
+          const r = await syncUserCanvas(serviceClient, userId, "scheduled")
           if (r.ok) {
             ok++
+            return
+          }
+          // Disconnected or flagged for reconnect after enumeration.
+          if (r.reason === "not_connected") {
+            skipped++
             return
           }
           if (r.reason === "token_expired" || r.reason === "decrypt_failed") {
@@ -70,8 +77,8 @@ export const canvasSync = schedules.task({
       })
     }
 
-    console.log(`[canvas-sync] done: users=${userIds.length} ok=${ok} expired=${expired} failed=${failed}`)
-    return { users: userIds.length, ok, expired, failed }
+    console.log(`[canvas-sync] done: users=${userIds.length} ok=${ok} expired=${expired} skipped=${skipped} failed=${failed}`)
+    return { users: userIds.length, ok, expired, skipped, failed }
   },
 })
 
