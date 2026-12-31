@@ -64,25 +64,18 @@ export async function fetchAllPages<T>(
     if (!Array.isArray(data)) throw new Error("Unexpected Canvas response");
     all.push(...data);
 
-    const linkHeader = response.headers.get("Link");
-    // Host of the page we JUST fetched, captured before clearing nextUrl.
-    // (This used to read nextUrl after clearing it, so any Link header
-    // threw "Invalid URL" and killed every sync.)
-    const expectedOrigin = origin;
     nextUrl = "";
-    if (linkHeader) {
-      // The "next" URL carries our Bearer token on the NEXT request, so it
-      // must stay on the same host — a hostile/compromised Canvas host could
-      // otherwise redirect pagination anywhere and exfiltrate the token.
-      for (const link of linkHeader.split(",")) {
-        const match = link.match(/<([^>]+)>;\s*rel="next"/);
-        if (match) {
-          try {
-            if (new URL(match[1]).origin === expectedOrigin) nextUrl = match[1];
-          } catch { /* not a URL — stop paging */ }
-          break;
-        }
+    for (const link of response.headers.get("Link")?.split(/,(?=\s*<)/) ?? []) {
+      const match = link.match(/^\s*<([^<>\s]+)>\s*;(.*)$/);
+      if (!match) throw new Error("Invalid Canvas pagination link");
+      const [, target, parameters] = match;
+      const relation = parameters.match(/(?:^|;)\s*rel\s*=\s*(?:"([^"]+)"|([^";\s]+))\s*(?:;|$)/i);
+      if (!relation) throw new Error("Invalid Canvas pagination relation");
+      if (!(relation[1] ?? relation[2]).toLowerCase().split(/\s+/).includes("next")) continue;
+      if (nextUrl || URL.parse(target)?.origin !== origin) {
+        throw new Error("Invalid Canvas pagination URL");
       }
+      nextUrl = target;
     }
   }
 
@@ -223,7 +216,7 @@ export async function getCanvasAssignments(
   token: string,
   domain: string,
   courses: CanvasCourse[] = [],
-): Promise<CanvasAssignment[]> {
+): Promise<{ assignments: CanvasAssignment[]; partial: boolean }> {
   await validateCanvasDomain(domain);
 
   const today = new Date();
@@ -243,6 +236,7 @@ export async function getCanvasAssignments(
     .filter((a): a is CanvasAssignment => a !== null);
   // The date-based planner omits work without a deadline. Fetch it separately
   // from each active course, including per-student submission status.
+  let partial = false;
   for (let offset = 0; offset < courses.length; offset += 5) {
     const batches = await Promise.all(courses.slice(offset, offset + 5).map(async course => {
       let undated: Record<string, unknown>[];
@@ -252,8 +246,9 @@ export async function getCanvasAssignments(
       } catch (error) {
         // A listed course can forbid its assignments endpoint (unpublished or
         // restricted course). Keep accessible planner work; never hide other failures.
-        if (error instanceof CanvasPermissionError) return [];
-        throw error;
+        if (!(error instanceof CanvasPermissionError)) throw error;
+        partial = true;
+        return [];
       }
       return undated.filter(item => item.published !== false).map(item => plannerItemToAssignment({
         course_id: course.id, plannable_type: "assignment", plannable_id: item.id,
@@ -262,7 +257,7 @@ export async function getCanvasAssignments(
     }));
     assignments.push(...batches.flat());
   }
-  return dedupeCoursework(assignments);
+  return { assignments: dedupeCoursework(assignments), partial };
 }
 
 export async function testCanvasConnection(

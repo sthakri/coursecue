@@ -12,6 +12,7 @@ import { Database, TablesInsert, TablesUpdate } from "@/database.types";
 
 export type CanvasSyncResult =
   | { ok: true; synced: number }
+  | { ok: false; reason: "partial"; synced: number; message: string }
   | {
       ok: false;
       reason:
@@ -53,7 +54,7 @@ type ExistingRow = AssignmentIdentity & {
  *   updated_at, and sync upserts otherwise never touch it.
  */
 export function buildSyncPlan(
-  assignments: Awaited<ReturnType<typeof getCanvasAssignments>>,
+  assignments: Awaited<ReturnType<typeof getCanvasAssignments>>["assignments"],
   existingRows: ExistingRow[],
   courseMap: Map<number, string>,
   userId: string,
@@ -148,11 +149,11 @@ export async function syncUserCanvas(
     return requireReconnect("decrypt_failed");
   }
 
-  let assignments: Awaited<ReturnType<typeof getCanvasAssignments>>;
+  let fetchResult: Awaited<ReturnType<typeof getCanvasAssignments>>;
   let courses: Awaited<ReturnType<typeof getCanvasCourses>>;
   try {
     courses = await getCanvasCourses(token, domain);
-    assignments = await getCanvasAssignments(token, domain, courses);
+    fetchResult = await getCanvasAssignments(token, domain, courses);
   } catch (err) {
     if (err instanceof CanvasAuthError) {
       return requireReconnect("token_expired");
@@ -163,10 +164,18 @@ export async function syncUserCanvas(
     return { ok: false, reason: "canvas_error", message: "CourseCue couldn't read your coursework from Canvas. Try syncing again later." };
   }
 
+  const { assignments, partial } = fetchResult;
+
   // The UI shows last_synced_at as "Last sync". It must describe data the
   // user can actually see, so stamp only AFTER the writes below succeed —
   // stamping first showed "just now" over stale data when writes failed.
-  async function stampLastSync(synced: number): Promise<CanvasSyncResult> {
+  async function finishSync(synced: number): Promise<CanvasSyncResult> {
+    if (partial) {
+      return {
+        ok: false, reason: "partial", synced,
+        message: "Canvas denied access to some undated work. Check Canvas for missing assignments.",
+      };
+    }
     const values: TablesUpdate<"canvas_connections"> = {
       last_synced_at: new Date().toISOString(), reconnect_required: false,
     };
@@ -177,7 +186,7 @@ export async function syncUserCanvas(
   }
 
   try {
-    if (assignments.length === 0) return await stampLastSync(0);
+    if (assignments.length === 0) return await finishSync(0);
 
     // Catch a rotation that occurred while this sync was fetching Canvas data.
     const { data: currentConnection } = await serviceClient.from("canvas_connections").select("user_id")
@@ -252,7 +261,7 @@ export async function syncUserCanvas(
 
     // rows written, not raw Canvas count — dismissed-skipped and
     // course-less items were never persisted, so don't claim them.
-    return await stampLastSync(rows.length);
+    return await finishSync(rows.length);
   } catch (err) {
     // Surface the real reason: "Database error" alone made two separate
     // outages undebuggable from the toast alone. PostgREST messages here may

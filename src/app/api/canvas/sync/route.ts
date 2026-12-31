@@ -62,6 +62,12 @@ export async function POST(req: NextRequest) {
   if (result.ok) {
     return NextResponse.json({ success: true, synced: result.synced });
   }
+  if (result.reason === "partial") {
+    return NextResponse.json(
+      { success: false, status: "partial", synced: result.synced, error: result.message },
+      { status: 403 }
+    );
+  }
   if (result.reason === "token_expired") {
     return NextResponse.json(
       { success: false, tokenExpired: true, error: result.message },
