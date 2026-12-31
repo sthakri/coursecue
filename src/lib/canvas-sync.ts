@@ -108,13 +108,14 @@ export function partitionForUpsert(rows: TablesInsert<"assignments">[]) {
 export async function syncUserCanvas(
   serviceClient: SupabaseClient<Database>,
   userId: string,
+  source: "manual" | "scheduled" = "manual",
 ): Promise<CanvasSyncResult> {
-  // Read Canvas credentials from DB — never from request body.
-  const { data: connection, error: readError } = await serviceClient
-    .from("canvas_connections")
+  // Eligibility can change while the user waits in a scheduled batch.
+  let query = serviceClient.from("canvas_connections")
     .select("encrypted_token, canvas_host, connection_version")
-    .eq("user_id", userId)
-    .maybeSingle();
+    .eq("user_id", userId);
+  if (source === "scheduled") query = query.eq("reconnect_required", false);
+  const { data: connection, error: readError } = await query.maybeSingle();
 
   if (readError) return { ok: false, reason: "db_error", message: "Could not load your Canvas connection. Try again." };
 
