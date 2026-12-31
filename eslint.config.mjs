@@ -11,6 +11,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    ".agents/**",
     ".trigger/**",
     ".vercel/**",
     "brag-output*/**",
