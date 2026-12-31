@@ -1,9 +1,7 @@
 import { canvasRequest } from "@/lib/canvas-request";
 import { TablesInsert } from "@/database.types";
 
-type CanvasAssignment = Omit<TablesInsert<"assignments">, "user_id" | "course_id"> & {
-  canvas_course_id: number;
-};
+type CanvasAssignment = Omit<TablesInsert<"assignments">, "user_id" | "course_id" | "canvas_host">;
 
 export type CanvasCourse = {
   id: number;

@@ -19,11 +19,11 @@ begin
 
   perform set_config('request.jwt.claim.sub', student::text, true);
   set local role authenticated;
-  insert into public.assignments (id, user_id, course_id, canvas_assignment_id, title)
-    values (assignment, student, course, 1, 'Work');
+  insert into public.assignments (id, user_id, course_id, canvas_host, canvas_course_id, canvas_assignment_id, title)
+    values (assignment, student, course, 'school.invalid', 1, 1, 'Work');
   begin
-    insert into public.assignments (user_id, course_id, canvas_assignment_id, title)
-      values (student, other_course, 2, 'Invalid');
+    insert into public.assignments (user_id, course_id, canvas_host, canvas_course_id, canvas_assignment_id, title)
+      values (student, other_course, 'school.invalid', 1, 2, 'Invalid');
     raise exception 'Cross-owner assignment insert succeeded';
   exception when foreign_key_violation then null;
   end;
