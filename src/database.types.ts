@@ -69,10 +69,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "assignments_course_id_fkey"
-            columns: ["course_id"]
+            columns: ["user_id", "course_id"]
             isOneToOne: false
             referencedRelation: "courses"
-            referencedColumns: ["id"]
+            referencedColumns: ["user_id", "id"]
           },
         ]
       }
@@ -152,7 +152,15 @@ export type Database = {
           sent_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "nudge_logs_assignment_id_fkey"
+            columns: ["user_id", "assignment_id"]
+            isOneToOne: false
+            referencedRelation: "assignments"
+            referencedColumns: ["user_id", "id"]
+          },
+        ]
       }
       productive_windows: {
         Row: {
