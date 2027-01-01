@@ -257,6 +257,18 @@ create index if not exists assignments_user_active_due
 
 alter table public.assignments enable row level security;
 
+alter table public.canvas_sync_state add column run_started_at timestamptz;
+
+-- Renewals extend expiry but must never move the student edit cutoff.
+create function public.stamp_canvas_run() returns trigger language plpgsql set search_path = '' as $$
+begin
+  new.run_started_at := clock_timestamp();
+  return new;
+end;
+$$;
+create trigger stamp_canvas_run before update of issued_run on public.canvas_sync_state
+  for each row execute function public.stamp_canvas_run();
+
 create function public.publish_canvas_sync(
   p_user_id uuid, p_version uuid, p_run text, p_lease uuid,
   p_courses jsonb, p_assignments jsonb, p_partial boolean, p_ciphertext text default null
@@ -306,11 +318,16 @@ begin
       coalesce(item.is_completed, false), 3
     from jsonb_to_recordset(p_assignments) as item(canvas_course_id bigint, canvas_assignment_id bigint,
       title text, due_at timestamptz, points_possible numeric, submission_types text[], html_url text, is_completed boolean)
+    -- An unmapped course must violate course_id NOT NULL and abort the entire snapshot.
     left join public.courses c on c.user_id = p_user_id and c.canvas_course_id = item.canvas_course_id
     on conflict on constraint assignments_canvas_identity_key do update set
       course_id = excluded.course_id, title = excluded.title, due_at = excluded.due_at,
       points_possible = excluded.points_possible, submission_types = excluded.submission_types,
-      html_url = excluded.html_url
+      html_url = excluded.html_url,
+      is_completed = current_row.is_completed or
+        (excluded.is_completed and current_row.updated_at < state.run_started_at),
+      updated_at = case when excluded.is_completed and not current_row.is_completed
+        and current_row.updated_at < state.run_started_at then clock_timestamp() else current_row.updated_at end
     where current_row.dismissed_at is null;
   get diagnostics written = row_count;
 

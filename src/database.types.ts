@@ -21,6 +21,7 @@ type CanvasSyncState = {
   user_id: string
   connection_version: string
   issued_run: string
+  run_started_at: string | null
   published_run: string
   published_count: number
   lease_id: string | null
