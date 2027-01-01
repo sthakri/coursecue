@@ -21,6 +21,10 @@ export default function SyncNowButton() {
         tokenExpired?: boolean;
         decryptFailed?: boolean;
       };
+      if (res.status === 202) {
+        toast.info("A Canvas sync is already in progress.");
+        return;
+      }
       if (!res.ok) {
         if (res.status === 401 && (data.tokenExpired || data.decryptFailed)) {
           router.refresh();

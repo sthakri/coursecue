@@ -40,7 +40,7 @@ function retryDelay(header: string | null, attempt: number): number {
 const hostLimit = 5;
 const hosts = new Map<string, { active: number; waiting: Array<() => void> }>();
 
-async function requestWithHostLimit(target: URL, token: string): Promise<Response> {
+async function requestWithHostLimit(target: URL, token: string, signal?: AbortSignal): Promise<Response> {
   const host = target.hostname;
   const pool = hosts.get(host) ?? { active: 0, waiting: [] };
   hosts.set(host, pool);
@@ -50,7 +50,8 @@ async function requestWithHostLimit(target: URL, token: string): Promise<Respons
     pool.active++;
   }
   try {
-    return await requestOnce(target, token);
+    signal?.throwIfAborted();
+    return await requestOnce(target, token, signal);
   } finally {
     // Hand the occupied slot directly to the oldest waiter.
     const next = pool.waiting.shift();
@@ -62,28 +63,39 @@ async function requestWithHostLimit(target: URL, token: string): Promise<Respons
   }
 }
 
-export async function canvasRequest(url: string, token: string): Promise<Response> {
+export async function canvasRequest(url: string, token: string, signal?: AbortSignal): Promise<Response> {
   const target = new URL(url);
   if (target.protocol !== "https:" || target.username || target.password || (target.port && target.port !== "443")) {
     throw new Error("Canvas requires a standard HTTPS address");
   }
   for (let attempt = 0; ; attempt++) {
-    const response = await requestWithHostLimit(target, token);
+    const response = await requestWithHostLimit(target, token, signal);
     if (!retryable.has(response.status) || attempt + 1 >= maxAttempts) return response;
     const delay = retryDelay(response.headers.get("Retry-After"), attempt);
-    await new Promise(resolve => setTimeout(resolve, delay));
+    await new Promise<void>((resolve, reject) => {
+      signal?.throwIfAborted();
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", cancel);
+        resolve();
+      }, delay);
+      function cancel() {
+        clearTimeout(timer);
+        reject(signal?.reason);
+      }
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
   }
 }
 
 /** Resolve and validate the very addresses used by the socket, preventing DNS rebinding.
  * Native HTTPS does not follow redirects. Keep the original hostname for TLS verification. */
-function requestOnce(target: URL, token: string): Promise<Response> {
+function requestOnce(target: URL, token: string, signal?: AbortSignal): Promise<Response> {
   return new Promise((resolve, reject) => {
     const req = request(target, {
       agent: false,
       // Canvas front doors can reject requests without an identifiable agent.
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "CourseCue/1.0" },
-      signal: AbortSignal.timeout(15_000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
       lookup: (hostname, options, callback) => {
         lookup(hostname, { all: true }, (error, addresses) => {
           if (error) { callback(error, "", 0); return; }

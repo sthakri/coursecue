@@ -41,6 +41,7 @@ export const canvasSync = schedules.task({
     console.log(`[canvas-sync] syncing ${userIds.length} user(s)`)
 
     let ok = 0
+    let coalesced = 0
     let partial = 0
     let expired = 0
     let skipped = 0
@@ -54,6 +55,10 @@ export const canvasSync = schedules.task({
           const r = await syncUserCanvas(serviceClient, userId, "scheduled")
           if (r.ok) {
             ok++
+            return
+          }
+          if (r.reason === "coalesced") {
+            coalesced++
             return
           }
           if (r.reason === "partial") {
@@ -77,13 +82,13 @@ export const canvasSync = schedules.task({
       results.forEach((r, j) => {
         if (r.status === "rejected") {
           failed++
-          console.error(`[canvas-sync] uid=${chunk[j]} threw:`, r.reason)
+          console.error(`[canvas-sync] uid=${chunk[j]} sync threw`)
         }
       })
     }
 
-    console.log(`[canvas-sync] done: users=${userIds.length} ok=${ok} partial=${partial} expired=${expired} skipped=${skipped} failed=${failed}`)
-    return { users: userIds.length, ok, partial, expired, skipped, failed }
+    console.log(`[canvas-sync] done: users=${userIds.length} ok=${ok} coalesced=${coalesced} partial=${partial} expired=${expired} skipped=${skipped} failed=${failed}`)
+    return { users: userIds.length, ok, coalesced, partial, expired, skipped, failed }
   },
 })
 

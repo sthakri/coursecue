@@ -34,7 +34,7 @@ export default function AutoSync({ reconnectRequired }: { reconnectRequired: boo
         if (res.status === 429 || res.status === 401) {
           nextSyncAt = Date.now() + RATE_LIMIT_BACKOFF_MS;
           if (res.status === 401) router.refresh();
-        } else if (res.ok) {
+        } else if (res.status === 200) {
           bumpAssignmentsVersion();
           router.refresh();
         }
