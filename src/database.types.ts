@@ -17,6 +17,18 @@ type CanvasConnection = {
   last_synced_at: string | null
 }
 
+type CanvasSyncState = {
+  user_id: string
+  connection_version: string
+  issued_run: number
+  published_run: number
+  published_count: number
+  lease_id: string | null
+  lease_expires_at: string | null
+}
+
+type CanvasLeaseArgs = { p_user_id: string; p_version: string; p_run: string; p_lease: string }
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -98,6 +110,18 @@ export type Database = {
         Insert: Pick<CanvasConnection, "user_id" | "canvas_host" | "encrypted_token"> & Partial<CanvasConnection>
         Update: Partial<CanvasConnection>
         Relationships: []
+      }
+      canvas_sync_state: {
+        Row: CanvasSyncState
+        Insert: Pick<CanvasSyncState, "user_id" | "connection_version"> & Partial<CanvasSyncState>
+        Update: Partial<CanvasSyncState>
+        Relationships: [{
+          foreignKeyName: "canvas_sync_state_user_id_fkey"
+          columns: ["user_id"]
+          isOneToOne: true
+          referencedRelation: "canvas_connections"
+          referencedColumns: ["user_id"]
+        }]
       }
       courses: {
         Row: {
@@ -295,6 +319,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_canvas_sync: {
+        Args: { p_user_id: string; p_version: string; p_source: string }
+        Returns: Json
+      }
+      finish_canvas_sync_failure: {
+        Args: CanvasLeaseArgs & { p_reason: string }
+        Returns: boolean
+      }
+      renew_canvas_sync: {
+        Args: CanvasLeaseArgs
+        Returns: boolean
+      }
       get_workload_heatmap: {
         Args: { p_user_id: string }
         Returns: {
