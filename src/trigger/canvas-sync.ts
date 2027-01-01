@@ -1,3 +1,4 @@
+import { removeExpiredSubscription } from "@/lib/expired-subscription"
 import { readAllPages } from "@/lib/read-all-pages"
 import { canNotify } from "@/lib/notification-preferences"
 import { queue, schedules } from "@trigger.dev/sdk"
@@ -158,11 +159,9 @@ export async function notifyTokenExpired(
     } catch (err: unknown) {
       const statusCode = (err as { statusCode?: number })?.statusCode
       if (statusCode === 410 || statusCode === 404) {
-        console.log(`[canvas-sync] uid=${userId} stale sub (${statusCode}), deleting`)
-        await serviceClient.from("push_subscriptions").delete().eq("user_id", userId)
-          .eq("endpoint", sub.endpoint).eq("p256dh", sub.p256dh).eq("auth", sub.auth)
+        await removeExpiredSubscription(serviceClient, userId, sub)
       } else {
-        console.error(`[canvas-sync] uid=${userId} token_expired push failed:`, err)
+        console.error("[push] delivery_failed")
       }
     }
   }
