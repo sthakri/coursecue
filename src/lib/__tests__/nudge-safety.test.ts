@@ -65,8 +65,8 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
       }
       if (table === "productive_windows" && scenario.productive) data = [{ user_id: "user", day_of_week: 6, hour_of_day: 12, score: 0.1, updated_at: NOW }];
       // Put productive work outside the deadline buckets to isolate its send.
-      if (table === "assignments" && !overdue && !scenario.overdue && (!scenario.productive || single)) data = [assignment];
-      if (table === "assignments" && overdue && scenario.overdue) data = [{ ...assignment, due_at: "2026-10-03T11:00:00.000Z" }];
+      if (table === "active_assignments" && !overdue && !scenario.overdue && (!scenario.productive || single)) data = [assignment];
+      if (table === "active_assignments" && overdue && scenario.overdue) data = [{ ...assignment, due_at: "2026-10-03T11:00:00.000Z" }];
       if (table === "nudge_logs" && operation === "read" && scenario.historyError) error = new Error("History read failed");
       if (table === "nudge_logs" && operation === "upsert") {
         data = scenario.claimLost ? [] : [{ assignment_id: assignment.id }];

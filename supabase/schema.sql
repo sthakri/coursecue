@@ -282,14 +282,28 @@ $$;
 create trigger stamp_canvas_run before update of issued_run on public.canvas_sync_state
   for each row execute function public.stamp_canvas_run();
 
+-- Filter before pagination and limits, using the caller's assignment and course policies.
+create view public.active_assignments with (security_invoker = true) as
+  select a.*, c.name as course_name, c.color as course_color from public.assignments a
+  join public.courses c on c.id = a.course_id and c.user_id = a.user_id and c.canvas_host = a.canvas_host
+  where c.archived_at is null;
+revoke all on public.active_assignments from public, anon, authenticated, service_role;
+grant select on public.active_assignments to authenticated, service_role;
+
 create function public.course_archive_reason(
-  evaluated_at timestamptz, in_roster boolean, end_at timestamptz, seen_at timestamptz, latest_due timestamptz
+  evaluated_at timestamptz, in_roster boolean, end_at timestamptz, seen_at timestamptz, latest_due timestamptz,
+  has_assignments boolean default false
 ) returns text language sql stable set search_path = '' as $$
   select case
     when in_roster then 'in_roster'
+    when seen_at is null then case
+      when latest_due > evaluated_at then 'future_due'
+      when latest_due < evaluated_at - interval '45 days' then 'inactive'
+      when not has_assignments and end_at < evaluated_at - interval '14 days' then 'ended'
+      else 'never_seen'
+    end
     when end_at is not null then
       case when end_at <= evaluated_at - interval '14 days' then 'ended' else 'within_grace' end
-    when seen_at is null then 'never_seen'
     when seen_at > evaluated_at - interval '45 days' then 'recent_sighting'
     when latest_due > evaluated_at then 'future_due'
     when latest_due >= evaluated_at - interval '30 days' then 'recent_deadline'
@@ -379,17 +393,24 @@ begin
   if not p_partial then
     with decisions as (
       select c.id, public.course_archive_reason(state.run_started_at, roster.in_roster,
-        coalesce((select max(e.end_at) from jsonb_to_recordset(nullif(c.enrollments, 'null'))
-          as e(end_at timestamptz)), c.course_end_at, c.term_end_at),
-        c.last_seen_at, (select max(a.due_at) from public.assignments a
-          where a.user_id = p_user_id and a.canvas_host = host and a.course_id = c.id)) as reason
+        case when c.last_seen_at is null then coalesce(c.course_end_at, c.term_end_at)
+          else coalesce((select max(e.end_at) from jsonb_to_recordset(nullif(c.enrollments, 'null'))
+          as e(end_at timestamptz)), c.course_end_at, c.term_end_at) end,
+        c.last_seen_at, work.latest_due, work.has_assignments) as reason
       from public.courses c
+      cross join lateral (
+        select max(a.due_at) as latest_due, count(*) > 0 as has_assignments
+        from public.assignments a where a.user_id = p_user_id and a.canvas_host = host and a.course_id = c.id
+      ) work
       left join jsonb_to_recordset(p_courses) as roster(canvas_course_id bigint, in_roster boolean)
         on roster.canvas_course_id = c.canvas_course_id
       where c.user_id = p_user_id and c.canvas_host = host
+    ), evaluated as (
+      select id, reason, reason in ('ended', 'inactive') as eligible from decisions
     )
-    update public.courses c set would_archive = d.reason in ('ended', 'inactive'), archive_reason = d.reason
-      from decisions d where c.id = d.id and c.user_id = p_user_id and c.canvas_host = host;
+    update public.courses c set would_archive = d.eligible, archive_reason = d.reason,
+      archived_at = case when d.eligible then coalesce(c.archived_at, state.run_started_at) else c.archived_at end
+      from evaluated d where c.id = d.id and c.user_id = p_user_id and c.canvas_host = host;
 
     if p_ciphertext is not null and p_ciphertext not like 'v2:_%' then
       raise exception 'Invalid Canvas ciphertext upgrade';
@@ -525,6 +546,19 @@ alter table public.nudge_logs enable row level security;
 create policy "nudge_logs: owner select"
   on public.nudge_logs for select
   using (auth.uid() = user_id);
+
+-- Both deadline upserts and claim_nudge inserts can race a sync after candidate selection.
+create function public.skip_archived_nudge() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.assignment_id is not null and exists (
+    select from public.assignments a join public.courses c on c.id = a.course_id and c.user_id = a.user_id
+    where a.user_id = new.user_id and a.id = new.assignment_id and c.archived_at is not null
+  ) then return null; end if;
+  return new;
+end;
+$$;
+create trigger skip_archived_nudge before insert on public.nudge_logs
+  for each row execute function public.skip_archived_nudge();
 
 -- The productive cooldown spans assignments. Serialize on the owner before
 -- reading history so workers choosing different nearest assignments also compete.

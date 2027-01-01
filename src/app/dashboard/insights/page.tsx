@@ -43,8 +43,8 @@ export default async function InsightsPage() {
     // NOT nudge_logs — that's a dedup/claim table whose rows merge re-sends
     // and cascade-delete on assignment completion, so it can't count sends.
     readAllPages((from, to) => supabase.from("nudge_events").select("nudge_type").eq("user_id", userId).gte("sent_at", thirtyDaysAgo).order("id").range(from, to)),
-    readAllPages((from, to) => supabase.from("assignments").select("id, title, due_at, is_completed, course_id, points_possible").eq("user_id", userId).is("dismissed_at", null).order("id").range(from, to)),
-    supabase.from("courses").select("id, name, color").eq("user_id", userId).throwOnError(),
+    readAllPages((from, to) => supabase.from("active_assignments").select("id, title, due_at, is_completed, course_id, points_possible").eq("user_id", userId).is("dismissed_at", null).order("id").range(from, to)),
+    supabase.from("courses").select("id, name, color").eq("user_id", userId).is("archived_at", null).throwOnError(),
   ]);
 
   const userTz = coerceTimezone(profile?.timezone);

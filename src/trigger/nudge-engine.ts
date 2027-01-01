@@ -154,7 +154,7 @@ export const nudgeEngine = schedules.task({
 
         // Only send a focus reminder when there is upcoming work in the planner.
         const { data: nearest, error: assignmentsError } = await serviceClient
-          .from("assignments")
+          .from("active_assignments")
           .select("id")
           .eq("user_id", userId)
           .eq("is_completed", false)
@@ -236,7 +236,7 @@ export const nudgeEngine = schedules.task({
 
         // Fetch all incomplete assignments due within the widest threshold window.
         const { data: upcomingAssignments } = await serviceClient
-          .from("assignments")
+          .from("active_assignments")
           .select("id, title, due_at")
           .eq("user_id", userId)
           .eq("is_completed", false)
@@ -388,7 +388,7 @@ export const nudgeEngine = schedules.task({
         // fit and then got deduped — items 6+ could NEVER be nudged. Dedup
         // happens AFTER the fetch, then we cap sends at 5.
         const { data: overdueAssignments, error: overdueError } = await serviceClient
-          .from("assignments")
+          .from("active_assignments")
           .select("id, title, due_at")
           .eq("user_id", userId)
           .eq("is_completed", false)

@@ -22,7 +22,7 @@ export default async function DashboardPage() {
   // zeroed out weeks 3–6 of the heatmap.
   const [assignments, { data: profile }] = await Promise.all([
     readAllPages((from, to) => supabase
-      .from("assignments")
+      .from("active_assignments")
       .select("due_at")
       .eq("user_id", userId)
       .eq("is_completed", false)
