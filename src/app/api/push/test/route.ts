@@ -1,3 +1,4 @@
+import { removeExpiredSubscription } from "@/lib/expired-subscription";
 import { NextRequest, NextResponse } from "next/server";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
@@ -83,10 +84,7 @@ export async function POST(req: NextRequest) {
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number })?.statusCode;
     if (statusCode === 410 || statusCode === 404) {
-      // A device can change accounts or keys while the push request is pending.
-      await serviceClient.from("push_subscriptions").delete()
-        .eq("user_id", userId).eq("endpoint", sub.endpoint)
-        .eq("p256dh", sub.p256dh).eq("auth", sub.auth);
+      await removeExpiredSubscription(serviceClient, userId, sub);
       return NextResponse.json(
         { error: "Subscription expired — re-enable notifications", expired: true },
         { status: 410 }

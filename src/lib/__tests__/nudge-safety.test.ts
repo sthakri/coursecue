@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ from: vi.fn(), send: vi.fn(), generate: vi.fn(), env: { NUDGE_ENABLED: "true" } }));
+const mocks = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), send: vi.fn(), generate: vi.fn(), env: { NUDGE_ENABLED: "true" } }));
 vi.mock("@trigger.dev/sdk", () => ({ queue: (value: unknown) => value, schedules: { task: (value: unknown) => value } }));
 vi.mock("@trigger.dev/sdk/v3", () => ({ queue: (value: unknown) => value, schedules: { task: (value: unknown) => value } }));
-vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ from: mocks.from }) }));
+vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ from: mocks.from, rpc: mocks.rpc }) }));
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/webpush", () => ({ sendPushNotification: mocks.send }));
 vi.mock("@/lib/nim", () => ({ generateProductiveWindowNudge: mocks.generate }));
@@ -14,12 +14,21 @@ import { notifyTokenExpired } from "@/trigger/canvas-sync";
 const NOW = "2026-10-03T12:00:00.000Z";
 const profile = { id: "user", timezone: "UTC", quiet_hours_start: null, quiet_hours_end: null, nudge_paused_until: null, nudge_frequency: "normal" };
 const assignment = { id: "assignment", title: "Homework", due_at: "2026-10-03T13:00:00.000Z" };
-type Scenario = { missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean; reconnected?: boolean };
+type Scenario = { deleteError?: boolean; missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean; reconnected?: boolean };
 const device = { user_id: "user", endpoint: "https://fcm.googleapis.com/device", p256dh: "key", auth: "auth" };
 
 // Exercise the actual scheduled run, mocking only integration boundaries. Queries
 // retain operation/filter state so failed reads differ from successful empty reads.
 function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
+  const claims = new Set<string>();
+  mocks.rpc.mockImplementation((name, args) => {
+    expect(name).toBe("claim_nudge");
+    const key = args.p_type === "productive_window" ? args.p_user_id : args.p_assignment_id;
+    if (scenario.claimError) return { error: new Error("Claim failed") };
+    if (scenario.claimLost || claims.has(key)) return { data: null };
+    claims.add(key);
+    return { data: "winner" };
+  });
   mocks.from.mockImplementation((table: string) => {
     let operation = "read";
     let throwing = false;
@@ -48,13 +57,15 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
       }
       if (table === "push_subscriptions") {
         if (operation === "delete") {
+          if (scenario.deleteError) return resolve({ error: new Error(JSON.stringify(device)) });
           const remaining = subscriptions.filter(row => !filters.every(([key, value]) => row[key as keyof typeof row] === value));
           subscriptions.splice(0, subscriptions.length, ...remaining);
         }
         data = [...subscriptions];
       }
       if (table === "productive_windows" && scenario.productive) data = [{ user_id: "user", day_of_week: 6, hour_of_day: 12, score: 0.1, updated_at: NOW }];
-      if (table === "assignments" && !overdue && !scenario.overdue) data = [assignment];
+      // Put productive work outside the deadline buckets to isolate its send.
+      if (table === "assignments" && !overdue && !scenario.overdue && (!scenario.productive || single)) data = [assignment];
       if (table === "assignments" && overdue && scenario.overdue) data = [{ ...assignment, due_at: "2026-10-03T11:00:00.000Z" }];
       if (table === "nudge_logs" && operation === "read" && scenario.historyError) error = new Error("History read failed");
       if (table === "nudge_logs" && operation === "upsert") {
@@ -141,6 +152,26 @@ describe("scheduled nudge safety", () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { type: "productive_window", options: { productive: true }, title: "Time to study" },
+    { type: "overdue", options: { overdue: true }, title: "Overdue assignment" },
+  ])("only the winning worker sends $type", async ({ type, options, title }) => {
+    arrange(options);
+    await Promise.all([run(), run()]);
+    expect(mocks.rpc.mock.calls).toEqual(Array(2).fill(["claim_nudge", {
+      p_user_id: "user", p_assignment_id: assignment.id, p_type: type,
+    }]));
+    expect(mocks.send).toHaveBeenCalledOnce();
+    expect(mocks.send.mock.calls[0][2]).toBe(title);
+  });
+
+  it.each([{ productive: true }, { overdue: true }])("fails closed on a claim error: %j", async options => {
+    arrange({ ...options, claimError: true });
+    await run();
+    expect(mocks.rpc).toHaveBeenCalledOnce();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it("sends a deadline nudge only after successfully claiming it", async () => {
     arrange();
     await run();
@@ -163,6 +194,13 @@ describe("expired scheduled subscription cleanup", () => {
     { name: "productive window", scenario: { productive: true }, run },
     { name: "overdue", scenario: { overdue: true }, run },
   ];
+
+  it.each([404, 410])("reports only the cleanup category on HTTP %i delete failure", async statusCode => {
+    arrange({ deleteError: true });
+    mocks.send.mockRejectedValue({ statusCode, ...device });
+    await run();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("[push] subscription_delete_failed");
+  });
 
   it.each(senders)("removes an unchanged expired device for $name", async sender => {
     const subscriptions = [{ ...device }];

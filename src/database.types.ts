@@ -324,6 +324,10 @@ export type Database = {
         Args: { p_user_id: string; p_version: string; p_source: string }
         Returns: Json
       }
+      claim_nudge: {
+        Args: { p_user_id: string; p_assignment_id: string; p_type: string }
+        Returns: string | null
+      }
       finish_canvas_sync_failure: {
         Args: CanvasLeaseArgs & { p_reason: string }
         Returns: boolean

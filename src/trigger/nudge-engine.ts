@@ -1,3 +1,4 @@
+import { removeExpiredSubscription } from "@/lib/expired-subscription"
 import { readAllPages } from "@/lib/read-all-pages"
 import { canNotify } from "@/lib/notification-preferences"
 import { queue, schedules } from "@trigger.dev/sdk"
@@ -20,9 +21,7 @@ import ws from "ws"
 import { filterDailyOverdueNudge, overdueReminderTtl, OVERDUE_REMINDER_WINDOW_MS } from "@/lib/overdue-dedup";
 import { isActiveSlot } from "@/lib/ml";
 
-// Serial queue: the 15-min cron can otherwise overlap with a long-running
-// previous run (NIM timeouts are 30s each), and the claim-then-send dedup only
-// holds if exactly one run is in flight at a time.
+// Limit overlapping work. The database arbitrates individual claims.
 const nudgeQueue = queue({ name: "nudge-engine", concurrencyLimit: 1 })
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -174,21 +173,11 @@ export const nudgeEngine = schedules.task({
 
         const nudgeText = await generateProductiveWindowNudge()
 
-        // Claim before send: upsert refreshes sent_at (the 20h/4h dedup window
-        // reads it). A plain insert would silently fail on the unique index the
-        // second time the same assignment is "nearest" → repeat-window spam.
-        const claimRow = {
-          user_id: userId,
-          assignment_id: nearest.id,
-          nudge_type: "productive_window",
-          sent_at: now.toISOString(),
-        }
-        const { error: claimError } = await serviceClient.from("nudge_logs")
-          .upsert(claimRow, { onConflict: "user_id,assignment_id,nudge_type" })
-        if (claimError) {
-          console.error(`[nudge-engine] Section A uid=${userId} claim failed — NOT sending:`, claimError.message)
-          return
-        }
+        const { data: claimId, error: claimError } = await serviceClient.rpc("claim_nudge", {
+          p_user_id: userId, p_assignment_id: nearest.id, p_type: "productive_window",
+        })
+        if (claimError) console.error("[nudge-engine] productive_claim_failed")
+        if (claimError || !claimId) return
 
         // Send to ALL devices for this user.
         let delivered = false
@@ -205,12 +194,9 @@ export const nudgeEngine = schedules.task({
           } catch (err: unknown) {
             const statusCode = (err as { statusCode?: number })?.statusCode
             if (statusCode === 410 || statusCode === 404) {
-              // Subscription expired — clean up
-              console.log(`[nudge-engine] Section A uid=${userId} stale sub (${statusCode}), deleting`)
-              await serviceClient.from("push_subscriptions").delete().eq("user_id", userId)
-                .eq("endpoint", sub.endpoint).eq("p256dh", sub.p256dh).eq("auth", sub.auth)
+              await removeExpiredSubscription(serviceClient, userId, sub)
             } else {
-              console.error(`[nudge-engine] Section A uid=${userId} push failed:`, err)
+              console.error("[push] delivery_failed")
             }
           }
         }
@@ -220,10 +206,7 @@ export const nudgeEngine = schedules.task({
           await serviceClient.from("nudge_events").insert({ user_id: userId, nudge_type: "productive_window" })
         } else {
           // Nothing went out — release the claim so the next run retries.
-          await serviceClient.from("nudge_logs").delete()
-            .eq("user_id", userId)
-            .eq("nudge_type", "productive_window")
-            .eq("sent_at", now.toISOString())
+          await serviceClient.from("nudge_logs").delete().eq("user_id", userId).eq("id", claimId)
           console.log(`[nudge-engine] Section A uid=${userId} released claim (0 devices delivered)`)
         }
       }),
@@ -349,11 +332,9 @@ export const nudgeEngine = schedules.task({
             } catch (err: unknown) {
               const statusCode = (err as { statusCode?: number })?.statusCode
               if (statusCode === 410 || statusCode === 404) {
-                console.log(`[nudge-engine] Section B uid=${userId} stale sub (${statusCode}), deleting`)
-                await serviceClient.from("push_subscriptions").delete().eq("user_id", userId)
-                  .eq("endpoint", sub.endpoint).eq("p256dh", sub.p256dh).eq("auth", sub.auth)
+                await removeExpiredSubscription(serviceClient, userId, sub)
               } else {
-                console.error(`[nudge-engine] Section B uid=${userId} push failed:`, err)
+                console.error("[push] delivery_failed")
               }
             }
           }
@@ -450,17 +431,11 @@ export const nudgeEngine = schedules.task({
           if (ttl === 0) continue
           const nudgeText = `${formatAssignmentTitle(a.title)} is past due. Open your planner to review it.`
 
-          // Claim today's slot first — see claim-before-send note above.
-          const { error: claimError } = await serviceClient
-            .from("nudge_logs")
-            .upsert(
-              { user_id: userId, assignment_id: a.id, nudge_type: "overdue", sent_at: now.toISOString() },
-              { onConflict: "user_id,assignment_id,nudge_type" },
-            )
-          if (claimError) {
-            console.error(`[nudge-engine] Section D uid=${userId} claim failed — NOT sending:`, claimError.message)
-            continue
-          }
+          const { data: claimId, error: claimError } = await serviceClient.rpc("claim_nudge", {
+            p_user_id: userId, p_assignment_id: a.id, p_type: "overdue",
+          })
+          if (claimError) console.error("[nudge-engine] overdue_claim_failed")
+          if (claimError || !claimId) continue
 
           console.log(`[nudge-engine] Section D uid=${userId} overdue nudge claimed`)
           let delivered = false
@@ -477,11 +452,9 @@ export const nudgeEngine = schedules.task({
             } catch (err: unknown) {
               const statusCode = (err as { statusCode?: number })?.statusCode
               if (statusCode === 410 || statusCode === 404) {
-                console.log(`[nudge-engine] Section D uid=${userId} stale sub (${statusCode}), deleting`)
-                await serviceClient.from("push_subscriptions").delete().eq("user_id", userId)
-                  .eq("endpoint", sub.endpoint).eq("p256dh", sub.p256dh).eq("auth", sub.auth)
+                await removeExpiredSubscription(serviceClient, userId, sub)
               } else {
-                console.error(`[nudge-engine] Section D uid=${userId} push failed:`, err)
+                console.error("[push] delivery_failed")
               }
             }
           }
@@ -491,13 +464,7 @@ export const nudgeEngine = schedules.task({
             await serviceClient.from("nudge_events").insert({ user_id: userId, nudge_type: "overdue" })
           } else {
             // Nothing went out — release the claim so the next run retries.
-            await serviceClient
-              .from("nudge_logs")
-              .delete()
-              .eq("user_id", userId)
-              .eq("assignment_id", a.id)
-              .eq("nudge_type", "overdue")
-              .eq("sent_at", now.toISOString())
+            await serviceClient.from("nudge_logs").delete().eq("user_id", userId).eq("id", claimId)
             console.log(`[nudge-engine] Section D uid=${userId} released overdue claim (0 devices delivered)`)
           }
         }
