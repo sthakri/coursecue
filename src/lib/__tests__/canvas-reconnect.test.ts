@@ -138,7 +138,7 @@ describe("scheduled Canvas sync", () => {
     await expect(syncUserCanvas(client, context.userId)).resolves.toEqual({ ok: true, synced: 4 });
     expect(rpc.mock.calls[1][0]).toBe("publish_canvas_sync");
     expect(rpc.mock.calls[1][1]).toMatchObject({ p_run: "9007199254740993", p_lease: "lease",
-      p_courses: [{ canvas_course_id: 4, name: "Course 4" }],
+      p_courses: [{ canvas_course_id: 4, in_roster: false }],
       p_assignments: [expect.objectContaining({ canvas_course_id: 4, canvas_assignment_id: 7, title: "Lab" })],
     });
     expect(rpc.mock.calls[2]).toEqual(rpc.mock.calls[1]);
@@ -168,6 +168,15 @@ describe("scheduled Canvas sync", () => {
     expect(profile.reconnect_required).toBe(true);
   });
 
+  it("publishes a complete empty roster without inferring enrollment from planner work", async () => {
+    const { client, rpc } = connection();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+    await expect(syncUserCanvas(client, context.userId)).resolves.toMatchObject({ ok: true });
+    expect(rpc).toHaveBeenCalledWith("publish_canvas_sync", expect.objectContaining({
+      p_courses: [], p_assignments: [], p_partial: false,
+    }));
+  });
+
   it.each([403, 200])("counts course access HTTP %i and stamps only complete runs", async status => {
     const { profile, rpc } = connection();
     const lastSync = profile.last_synced_at;
@@ -178,6 +187,8 @@ describe("scheduled Canvas sync", () => {
 
     const counts = await run();
     expect(rpc).toHaveBeenCalledWith("publish_canvas_sync", expect.objectContaining({
+      p_courses: [expect.objectContaining({ canvas_course_id: 1, name: "Course", in_roster: true, term_id: null })],
+      p_assignments: [],
       p_partial: status === 403, p_ciphertext: status === 403 ? null : expect.stringMatching(/^v2:/),
     }));
     if (status === 403) {

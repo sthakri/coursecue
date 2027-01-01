@@ -1,8 +1,24 @@
 vi.mock("@/lib/canvas-request", () => ({ canvasRequest: (...args: unknown[]) => fetch(...args as Parameters<typeof fetch>) }));
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { CanvasAuthError, fetchAllPages, getCanvasAssignments } from "@/lib/canvas";
+import { CanvasAuthError, fetchAllPages, getCanvasAssignments, getCanvasCourses } from "@/lib/canvas";
 
 const HOST = "https://school.instructure.com";
+
+it("keeps blank courses and limits nullable roster evidence to lifecycle fields", async () => {
+  const start = "2026-08-25T08:00:00-05:00";
+  const end = "2026-12-21T12:00:00Z";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([
+    { id: 1, name: "  ", end_at: "bad", enrollment_term_id: 7 },
+    { id: 2, name: "Lab", term: { id: 8, name: "Fall", start_at: start, end_at: end },
+      start_at: start, end_at: end, workflow_state: "available",
+      enrollments: [{ type: "student", enrollment_state: "active", user_id: 123 }] },
+  ])));
+  const [blank, lab] = await getCanvasCourses("tok", "school.instructure.com");
+  expect(blank).toMatchObject({ name: null, term_id: 7, term_name: null, course_end_at: null, enrollments: null });
+  expect(lab).toMatchObject({ term_id: 8, term_name: "Fall", term_start_at: start, term_end_at: end,
+    course_start_at: start, course_end_at: end, workflow_state: "available",
+    enrollments: [{ type: "student", enrollment_state: "active", start_at: null, end_at: null }] });
+});
 
 it("keeps a repeated Canvas ID from separate courses through fetch", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([
