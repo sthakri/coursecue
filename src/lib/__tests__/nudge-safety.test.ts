@@ -14,19 +14,26 @@ import { notifyTokenExpired } from "@/trigger/canvas-sync";
 const NOW = "2026-10-03T12:00:00.000Z";
 const profile = { id: "user", timezone: "UTC", quiet_hours_start: null, quiet_hours_end: null, nudge_paused_until: null, nudge_frequency: "normal" };
 const assignment = { id: "assignment", title: "Homework", due_at: "2026-10-03T13:00:00.000Z" };
-type Scenario = { deleteError?: boolean; missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean; reconnected?: boolean };
+type Scenario = {
+  afterClaim?: "completed" | "dismissed" | "archived" | "paused" | "quiet" | "unsubscribed";
+  grouped?: boolean;
+  deleteError?: boolean; missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean; reconnected?: boolean };
 const device = { user_id: "user", endpoint: "https://fcm.googleapis.com/device", p256dh: "key", auth: "auth" };
 
 // Exercise the actual scheduled run, mocking only integration boundaries. Queries
 // retain operation/filter state so failed reads differ from successful empty reads.
 function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
   const claims = new Set<string>();
+  const past = { ...assignment, due_at: "2026-10-03T11:00:00.000Z" };
+  const second = { ...assignment, id: "second", title: "Lab" };
+  let claimed = false;
   mocks.rpc.mockImplementation((name, args) => {
     expect(name).toBe("claim_nudge");
     const key = args.p_type === "productive_window" ? args.p_user_id : args.p_assignment_id;
     if (scenario.claimError) return { error: new Error("Claim failed") };
     if (scenario.claimLost || claims.has(key)) return { data: null };
     claims.add(key);
+    claimed = true;
     return { data: "winner" };
   });
   mocks.from.mockImplementation((table: string) => {
@@ -40,6 +47,7 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
       builder[method] = () => builder;
     }
     builder.eq = (key: string, value: unknown) => { filters.push([key, value]); return builder; };
+    builder.in = builder.is = builder.eq;
     builder.lt = (column: string, value: string) => {
       if (column === "due_at" && value <= NOW) overdue = true;
       return builder;
@@ -51,8 +59,11 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
     builder.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
       let data: unknown[] = [];
       let error: Error | null = null;
+      if (table === "nudge_logs" && operation === "insert") claimed = true;
+      const change = claimed ? scenario.afterClaim : undefined;
       if (table === "profiles") {
-        data = scenario.missingProfile ? [] : [{ ...profile, canvas_reconnect_required: !scenario.reconnected, quiet_hours_start: scenario.quiet ? 11 : null, quiet_hours_end: scenario.quiet ? 13 : null, nudge_paused_until: scenario.paused ? "2026-10-04T12:00:00Z" : null }];
+        const quiet = scenario.quiet || change === "quiet";
+        data = scenario.missingProfile ? [] : [{ ...profile, canvas_reconnect_required: !scenario.reconnected, quiet_hours_start: quiet ? 11 : null, quiet_hours_end: quiet ? 13 : null, nudge_paused_until: (scenario.paused || change === "paused") ? "2026-10-04T12:00:00Z" : null }];
         if (scenario.profileError) error = new Error("Preference read failed");
       }
       if (table === "push_subscriptions") {
@@ -61,15 +72,31 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
           const remaining = subscriptions.filter(row => !filters.every(([key, value]) => row[key as keyof typeof row] === value));
           subscriptions.splice(0, subscriptions.length, ...remaining);
         }
-        data = [...subscriptions];
+        data = change === "unsubscribed" ? [] : subscriptions.filter(row =>
+          filters.every(([key, value]) => row[key as keyof typeof row] === value));
       }
       if (table === "productive_windows" && scenario.productive) data = [{ user_id: "user", day_of_week: 6, hour_of_day: 12, score: 0.1, updated_at: NOW }];
       // Put productive work outside the deadline buckets to isolate its send.
-      if (table === "active_assignments" && !overdue && !scenario.overdue && (!scenario.productive || single)) data = [assignment];
-      if (table === "active_assignments" && overdue && scenario.overdue) data = [{ ...assignment, due_at: "2026-10-03T11:00:00.000Z" }];
+      if (table === "active_assignments") {
+        const ids = filters.find(([key]) => key === "id")?.[1];
+        if (Array.isArray(ids)) {
+          const matches = (key: string, value: unknown) => filters.some(([k, v]) => k === key && v === value);
+          if (!matches("user_id", "user")) throw new Error("Missing assignment owner");
+          const hidden = change === "archived" || (change === "completed" && matches("is_completed", false)) ||
+            (change === "dismissed" && matches("dismissed_at", null));
+          if (!hidden && ids.includes(assignment.id)) data = [scenario.overdue ? past : assignment];
+          if (scenario.grouped && ids.includes(second.id)) data.push(second);
+        } else if (overdue && scenario.overdue) {
+          data = [past];
+        } else if (!overdue && !scenario.overdue && (!scenario.productive || single)) {
+          data = scenario.grouped ? [assignment, second] : [assignment];
+        }
+      }
       if (table === "nudge_logs" && operation === "read" && scenario.historyError) error = new Error("History read failed");
       if (table === "nudge_logs" && operation === "upsert") {
+        claimed = true;
         data = scenario.claimLost ? [] : [{ assignment_id: assignment.id }];
+        if (scenario.grouped) data.push({ assignment_id: second.id });
         if (scenario.claimError) error = new Error("Claim write failed");
       }
       return (error && throwing ? Promise.reject(error) : Promise.resolve({ data: error ? null : single ? data[0] ?? null : data, error })).then(resolve, reject);
@@ -170,6 +197,42 @@ describe("scheduled nudge safety", () => {
     await run();
     expect(mocks.rpc).toHaveBeenCalledOnce();
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["completed", "dismissed", "archived", "paused", "quiet", "unsubscribed"] as const)(
+    "skips a deadline push when %s after selection", async afterClaim => {
+      arrange({ afterClaim });
+      await run();
+      expect(mocks.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ productive: true }, { overdue: true }])("rechecks claimed work for %j", async options => {
+    arrange({ ...options, afterClaim: "completed" });
+    await run();
+    expect(mocks.rpc).toHaveBeenCalledOnce();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("rebuilds the group and deep link from remaining work", async () => {
+    arrange({ grouped: true, afterClaim: "completed" });
+    await run();
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith(expect.any(Object), "Lab is due Sat, 1:00 PM UTC.",
+      "Assignment due soon", 3600, "second");
+  });
+
+  it("skips a reconnect push when paused after claiming", async () => {
+    arrange({ afterClaim: "paused" });
+    await notifyTokenExpired({ from: mocks.from } as unknown as Parameters<typeof notifyTokenExpired>[0], "user");
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the next device after the first delivery", async () => {
+    const devices = [{ ...device }, { ...device, endpoint: device.endpoint + "2" }];
+    arrange({}, devices);
+    mocks.send.mockImplementationOnce(async () => { devices.pop(); });
+    await run();
+    expect(mocks.send).toHaveBeenCalledOnce();
   });
 
   it("sends a deadline nudge only after successfully claiming it", async () => {

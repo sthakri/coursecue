@@ -1,3 +1,4 @@
+import { readDeliveryProfile } from "@/lib/push-eligibility"
 import { removeExpiredSubscription } from "@/lib/expired-subscription"
 import { readAllPages } from "@/lib/read-all-pages"
 import { canNotify } from "@/lib/notification-preferences"
@@ -146,6 +147,8 @@ export async function notifyTokenExpired(
       keys: { p256dh: sub.p256dh, auth: sub.auth },
     }
     try {
+      const current = await readDeliveryProfile(serviceClient, userId, sub)
+      if (!current?.canvas_reconnect_required || !canNotify(current, new Date())) continue
       await sendPushNotification(
         subscription,
         "Add a new Canvas access token to resume assignment updates.",
