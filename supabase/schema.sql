@@ -196,7 +196,7 @@ create table if not exists public.courses (
   id               uuid primary key default gen_random_uuid(),
   user_id          uuid not null references auth.users(id) on delete cascade,
   canvas_course_id bigint not null,
-  canvas_host      text,
+  canvas_host      text not null,
   term_id          bigint,
   term_name        text,
   term_start_at    timestamptz,
@@ -212,8 +212,8 @@ create table if not exists public.courses (
   is_active        boolean not null default true,
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
-  unique (user_id, canvas_course_id),
-  unique (user_id, id)
+  constraint courses_canvas_identity_key unique (user_id, canvas_host, canvas_course_id),
+  unique (user_id, canvas_host, id)
 );
 
 alter table public.courses enable row level security;
@@ -258,8 +258,8 @@ create table if not exists public.assignments (
   updated_at           timestamptz not null default now(),
   constraint assignments_canvas_identity_key unique (user_id, canvas_host, canvas_course_id, canvas_assignment_id),
   unique (user_id, id),
-  constraint assignments_course_id_fkey foreign key (user_id, course_id)
-    references public.courses(user_id, id) on delete cascade
+  constraint assignments_course_id_fkey foreign key (user_id, canvas_host, course_id)
+    references public.courses(user_id, canvas_host, id) on delete cascade
 );
 
 create index if not exists assignments_user_active_due
@@ -312,8 +312,8 @@ begin
     canvas_course_id bigint, name text, in_roster boolean, term_id bigint, term_name text,
     term_start_at timestamptz, term_end_at timestamptz, course_start_at timestamptz,
     course_end_at timestamptz, workflow_state text, enrollments jsonb)
-  on prior.user_id = p_user_id and prior.canvas_course_id = c.canvas_course_id
-  when matched and c.in_roster and prior.canvas_host = host then update set
+  on prior.user_id = p_user_id and prior.canvas_host = host and prior.canvas_course_id = c.canvas_course_id
+  when matched and c.in_roster then update set
     name = coalesce(nullif(btrim(c.name), ''), prior.name),
     term_id = c.term_id, term_name = c.term_name, term_start_at = c.term_start_at, term_end_at = c.term_end_at,
     course_start_at = c.course_start_at, course_end_at = c.course_end_at,
@@ -343,7 +343,7 @@ begin
     from jsonb_to_recordset(p_assignments) as item(canvas_course_id bigint, canvas_assignment_id bigint,
       title text, due_at timestamptz, points_possible numeric, submission_types text[], html_url text, is_completed boolean)
     -- An unmapped course must violate course_id NOT NULL and abort the entire snapshot.
-    left join public.courses c on c.user_id = p_user_id and c.canvas_course_id = item.canvas_course_id
+    left join public.courses c on c.user_id = p_user_id and c.canvas_host = host and c.canvas_course_id = item.canvas_course_id
     on conflict on constraint assignments_canvas_identity_key do update set
       course_id = excluded.course_id, title = excluded.title, due_at = excluded.due_at,
       points_possible = excluded.points_possible, submission_types = excluded.submission_types,

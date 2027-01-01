@@ -99,10 +99,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "assignments_course_id_fkey"
-            columns: ["user_id", "course_id"]
+            columns: ["user_id", "canvas_host", "course_id"]
             isOneToOne: false
             referencedRelation: "courses"
-            referencedColumns: ["user_id", "id"]
+            referencedColumns: ["user_id", "canvas_host", "id"]
           },
         ]
       }
@@ -126,7 +126,7 @@ export type Database = {
       }
       courses: {
         Row: {
-          canvas_host: string | null
+          canvas_host: string
           term_id: number | null
           term_name: string | null
           term_start_at: string | null
@@ -147,7 +147,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
-          canvas_host?: string | null
+          canvas_host: string
           term_id?: number | null
           term_name?: string | null
           term_start_at?: string | null
@@ -168,7 +168,7 @@ export type Database = {
           user_id: string
         }
         Update: {
-          canvas_host?: string | null
+          canvas_host?: string
           term_id?: number | null
           term_name?: string | null
           term_start_at?: string | null

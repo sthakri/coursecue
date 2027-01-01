@@ -14,8 +14,8 @@ declare
 begin
   insert into auth.users (id) values (student), (other_student);
   insert into public.profiles (id) values (student), (other_student);
-  insert into public.courses (id, user_id, canvas_course_id, name)
-    values (course, student, 1, 'A'), (other_course, other_student, 1, 'B');
+  insert into public.courses (id, user_id, canvas_host, canvas_course_id, name)
+    values (course, student, 'school.invalid', 1, 'A'), (other_course, other_student, 'school.invalid', 1, 'B');
 
   perform set_config('request.jwt.claim.sub', student::text, true);
   set local role authenticated;
