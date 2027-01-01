@@ -207,6 +207,8 @@ create table if not exists public.courses (
   enrollments      jsonb,
   last_seen_at     timestamptz,
   archived_at      timestamptz,
+  would_archive    boolean,
+  archive_reason   text,
   name             text not null,
   color            text not null default '#6366f1',
   is_active        boolean not null default true,
@@ -280,6 +282,23 @@ $$;
 create trigger stamp_canvas_run before update of issued_run on public.canvas_sync_state
   for each row execute function public.stamp_canvas_run();
 
+create function public.course_archive_reason(
+  evaluated_at timestamptz, in_roster boolean, end_at timestamptz, seen_at timestamptz, latest_due timestamptz
+) returns text language sql stable set search_path = '' as $$
+  select case
+    when in_roster then 'in_roster'
+    when end_at is not null then
+      case when end_at <= evaluated_at - interval '14 days' then 'ended' else 'within_grace' end
+    when seen_at is null then 'never_seen'
+    when seen_at > evaluated_at - interval '45 days' then 'recent_sighting'
+    when latest_due > evaluated_at then 'future_due'
+    when latest_due >= evaluated_at - interval '30 days' then 'recent_deadline'
+    else 'inactive'
+  end;
+$$;
+revoke execute on function public.course_archive_reason from public, anon, authenticated;
+grant execute on function public.course_archive_reason to service_role;
+
 create function public.publish_canvas_sync(
   p_user_id uuid, p_version uuid, p_run text, p_lease uuid,
   p_courses jsonb, p_assignments jsonb, p_partial boolean, p_ciphertext text default null
@@ -318,6 +337,7 @@ begin
     term_id = c.term_id, term_name = c.term_name, term_start_at = c.term_start_at, term_end_at = c.term_end_at,
     course_start_at = c.course_start_at, course_end_at = c.course_end_at,
     workflow_state = c.workflow_state, enrollments = c.enrollments,
+    archived_at = null, would_archive = false, archive_reason = 'in_roster',
     last_seen_at = case when p_partial then prior.last_seen_at else state.run_started_at end
   when not matched then insert (user_id, canvas_host, canvas_course_id, name, term_id, term_name,
     term_start_at, term_end_at, course_start_at, course_end_at, workflow_state, enrollments, last_seen_at)
@@ -357,6 +377,20 @@ begin
 
   -- Accessible partial work is replayable, but only a complete fetch certifies freshness.
   if not p_partial then
+    with decisions as (
+      select c.id, public.course_archive_reason(state.run_started_at, roster.in_roster,
+        coalesce((select max(e.end_at) from jsonb_to_recordset(nullif(c.enrollments, 'null'))
+          as e(end_at timestamptz)), c.course_end_at, c.term_end_at),
+        c.last_seen_at, (select max(a.due_at) from public.assignments a
+          where a.user_id = p_user_id and a.canvas_host = host and a.course_id = c.id)) as reason
+      from public.courses c
+      left join jsonb_to_recordset(p_courses) as roster(canvas_course_id bigint, in_roster boolean)
+        on roster.canvas_course_id = c.canvas_course_id
+      where c.user_id = p_user_id and c.canvas_host = host
+    )
+    update public.courses c set would_archive = d.reason in ('ended', 'inactive'), archive_reason = d.reason
+      from decisions d where c.id = d.id and c.user_id = p_user_id and c.canvas_host = host;
+
     if p_ciphertext is not null and p_ciphertext not like 'v2:_%' then
       raise exception 'Invalid Canvas ciphertext upgrade';
     end if;
