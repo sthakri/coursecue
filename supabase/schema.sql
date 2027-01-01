@@ -249,6 +249,7 @@ create table if not exists public.assignments (
   canvas_assignment_id bigint not null,
   title                text not null,
   due_at               timestamptz,
+  reminder_revision    integer not null default 0,
   points_possible      numeric,
   submission_types     text[] not null default '{}',
   html_url             text,
@@ -522,6 +523,7 @@ create policy "productive_windows: owner delete"
 -- Deduplication log for sent push notifications
 -- ============================================================
 create table if not exists public.nudge_logs (
+  reminder_revision integer not null default 0,
   id             uuid primary key default gen_random_uuid(),
   user_id        uuid not null references public.profiles(id) on delete cascade,
   assignment_id  uuid,
@@ -531,7 +533,7 @@ create table if not exists public.nudge_logs (
     references public.assignments(user_id, id) on delete cascade
 );
 
--- Unique index: each assignment can only receive each nudge type once.
+-- One claim slot per assignment and type. A new deadline can replace a stale slot.
 -- Non-partial (unlike a `where assignment_id is not null` variant): partial
 -- unique indexes cannot be inferred by PostgREST upsert ON CONFLICT targets
 -- (error 42P10). NULL assignment_id rows (productive_window) stay unrestricted
@@ -547,6 +549,35 @@ alter table public.nudge_logs enable row level security;
 create policy "nudge_logs: owner select"
   on public.nudge_logs for select
   using (auth.uid() = user_id);
+
+create function public.advance_reminder_revision() returns trigger language plpgsql set search_path = '' as $$
+begin
+  new.reminder_revision := old.reminder_revision;
+  if new.due_at is distinct from old.due_at then
+    new.reminder_revision := old.reminder_revision + 1;
+  end if;
+  return new;
+end;
+$$;
+create trigger advance_reminder_revision before update on public.assignments
+  for each row execute function public.advance_reminder_revision();
+
+-- Serialize with sync and competing workers. Keep the existing unique key for
+-- cooldown claims and let ON CONFLICT ignore replays of the current bucket.
+create function public.check_deadline_revision() returns trigger language plpgsql set search_path = '' as $$
+begin
+  perform from public.assignments where user_id = new.user_id and id = new.assignment_id
+    and reminder_revision = new.reminder_revision for no key update;
+  if not found then return null; end if;
+
+  delete from public.nudge_logs where user_id = new.user_id and assignment_id = new.assignment_id
+    and nudge_type = new.nudge_type and reminder_revision <> new.reminder_revision;
+  return new;
+end;
+$$;
+create trigger check_deadline_revision before insert on public.nudge_logs
+  for each row when (new.nudge_type in ('12h','6h','1h'))
+  execute function public.check_deadline_revision();
 
 -- Both deadline upserts and claim_nudge inserts can race a sync after candidate selection.
 create function public.skip_archived_nudge() returns trigger language plpgsql set search_path = '' as $$

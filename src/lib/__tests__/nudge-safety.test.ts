@@ -13,9 +13,10 @@ import { notifyTokenExpired } from "@/trigger/canvas-sync";
 
 const NOW = "2026-10-03T12:00:00.000Z";
 const profile = { id: "user", timezone: "UTC", quiet_hours_start: null, quiet_hours_end: null, nudge_paused_until: null, nudge_frequency: "normal" };
-const assignment = { id: "assignment", title: "Homework", due_at: "2026-10-03T13:00:00.000Z" };
+const assignment = { reminder_revision: 0, id: "assignment", title: "Homework", due_at: "2026-10-03T13:00:00.000Z" };
 type Scenario = {
-  afterClaim?: "completed" | "dismissed" | "archived" | "paused" | "quiet" | "unsubscribed";
+  afterClaim?: "rescheduled" | "completed" | "dismissed" | "archived" | "paused" | "quiet" | "unsubscribed";
+  current?: typeof assignment;
   grouped?: boolean;
   deleteError?: boolean; missingProfile?: boolean; profileError?: boolean; historyError?: boolean; claimError?: boolean; claimLost?: boolean; paused?: boolean; productive?: boolean; quiet?: boolean; overdue?: boolean; reconnected?: boolean };
 const device = { user_id: "user", endpoint: "https://fcm.googleapis.com/device", p256dh: "key", auth: "auth" };
@@ -23,6 +24,9 @@ const device = { user_id: "user", endpoint: "https://fcm.googleapis.com/device",
 // Exercise the actual scheduled run, mocking only integration boundaries. Queries
 // retain operation/filter state so failed reads differ from successful empty reads.
 function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
+  const current = scenario.current ?? assignment;
+  type Log = { assignment_id: string; nudge_type: string; reminder_revision: number };
+  const history: Log[] = [];
   const claims = new Set<string>();
   const past = { ...assignment, due_at: "2026-10-03T11:00:00.000Z" };
   const second = { ...assignment, id: "second", title: "Lab" };
@@ -55,7 +59,9 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
     builder.throwOnError = () => { throwing = true; return builder; };
     builder.single = () => { single = true; return builder; };
     builder.maybeSingle = builder.single;
-    for (const method of ["insert", "upsert", "delete"]) builder[method] = () => { operation = method; return builder; };
+    for (const method of ["insert", "delete"]) builder[method] = () => { operation = method; return builder; };
+    let rows: Log[] = [];
+    builder.upsert = (values: Log[]) => { operation = "upsert"; rows = values; return builder; };
     builder.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
       let data: unknown[] = [];
       let error: Error | null = null;
@@ -84,25 +90,27 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
           if (!matches("user_id", "user")) throw new Error("Missing assignment owner");
           const hidden = change === "archived" || (change === "completed" && matches("is_completed", false)) ||
             (change === "dismissed" && matches("dismissed_at", null));
-          if (!hidden && ids.includes(assignment.id)) data = [scenario.overdue ? past : assignment];
+          if (!hidden && ids.includes(assignment.id)) data = [scenario.overdue ? past : change === "rescheduled" ? { ...current, reminder_revision: 1 } : current];
           if (scenario.grouped && ids.includes(second.id)) data.push(second);
         } else if (overdue && scenario.overdue) {
           data = [past];
         } else if (!overdue && !scenario.overdue && (!scenario.productive || single)) {
-          data = scenario.grouped ? [assignment, second] : [assignment];
+          data = scenario.grouped ? [current, second] : [current];
         }
       }
       if (table === "nudge_logs" && operation === "read" && scenario.historyError) error = new Error("History read failed");
+      if (table === "nudge_logs" && operation === "read" && !single) data = history;
       if (table === "nudge_logs" && operation === "upsert") {
         claimed = true;
-        data = scenario.claimLost ? [] : [{ assignment_id: assignment.id }];
-        if (scenario.grouped) data.push({ assignment_id: second.id });
+        data = scenario.claimLost ? [] : rows.filter(row => row.reminder_revision === current.reminder_revision);
+        if (!scenario.claimError) history.push(...data as Log[]);
         if (scenario.claimError) error = new Error("Claim write failed");
       }
       return (error && throwing ? Promise.reject(error) : Promise.resolve({ data: error ? null : single ? data[0] ?? null : data, error })).then(resolve, reject);
     };
     return builder;
   });
+  return history;
 }
 
 const run = () => (nudgeEngine as unknown as { run: () => Promise<unknown> }).run();
@@ -233,6 +241,37 @@ describe("scheduled nudge safety", () => {
     mocks.send.mockImplementationOnce(async () => { devices.pop(); });
     await run();
     expect(mocks.send).toHaveBeenCalledOnce();
+  });
+
+  it("sends 1h again after a week extension and skips unchanged replays", async () => {
+    const current = { ...assignment };
+    const history = arrange({ current });
+    await run();
+    await run();
+    expect(mocks.send).toHaveBeenCalledOnce();
+    current.due_at = "2026-10-10T13:00:00.000Z";
+    current.reminder_revision++;
+    vi.setSystemTime("2026-10-10T12:00:00.000Z");
+    await run();
+    await run();
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(history.map(row => [row.nudge_type, row.reminder_revision])).toEqual([["1h", 0], ["1h", 1]]);
+  });
+
+  it("moves directly from 12h to 1h when the deadline moves earlier", async () => {
+    const current = { ...assignment, due_at: "2026-10-03T23:00:00.000Z" };
+    const history = arrange({ current });
+    await run();
+    Object.assign(current, assignment, { reminder_revision: 1 });
+    await run();
+    expect(history.map(row => row.nudge_type)).toEqual(["12h", "1h"]);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips a revision changed after claiming even within the same bucket", async () => {
+    arrange({ afterClaim: "rescheduled" });
+    await run();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it("sends a deadline nudge only after successfully claiming it", async () => {
