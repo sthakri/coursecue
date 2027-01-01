@@ -26,8 +26,8 @@ export default async function AssignmentsPage() {
   // "recently completed" is honest both ways.
   const [assignments, { data: profile }] = await Promise.all([
     readAllPages((from, to) => supabase
-      .from("assignments")
-      .select("id, title, due_at, updated_at, points_possible, html_url, course_id, is_completed, courses(name, color)")
+      .from("active_assignments")
+      .select("id, title, due_at, updated_at, points_possible, html_url, course_id, is_completed, course_name, course_color")
       .eq("user_id", userId)
       .is("dismissed_at", null)
       .or(`is_completed.eq.false,and(is_completed.eq.true,updated_at.gte.${completedCutoff.toISOString()})`)
@@ -49,7 +49,7 @@ export default async function AssignmentsPage() {
 
   const normalised = (assignments ?? []).map((a) => ({
     ...a,
-    courses: Array.isArray(a.courses) ? (a.courses[0] ?? null) : (a.courses ?? null),
+    courses: { name: a.course_name, color: a.course_color },
   }));
 
   return (

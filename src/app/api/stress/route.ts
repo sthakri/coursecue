@@ -44,7 +44,7 @@ export async function GET() {
   const fourteenDaysLater = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
 
   const { data: assignments, error: assignmentsError } = await supabase
-    .from("assignments")
+    .from("active_assignments")
     .select("due_at")
     .eq("user_id", user.id)
     .eq("is_completed", false)

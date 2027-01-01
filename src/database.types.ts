@@ -356,7 +356,10 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      active_assignments: {
+        Row: Database["public"]["Tables"]["assignments"]["Row"] & { course_name: string; course_color: string }
+        Relationships: []
+      }
     }
     Functions: {
       course_archive_reason: {
@@ -366,6 +369,8 @@ export type Database = {
           end_at: string | null
           seen_at: string | null
           latest_due: string | null
+          has_assignments?: boolean
+          has_undated?: boolean
         }
         Returns: string
       }
