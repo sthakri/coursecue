@@ -11,13 +11,13 @@ grant select on public.active_assignments to authenticated, service_role;
 drop function public.course_archive_reason(timestamptz, boolean, timestamptz, timestamptz, timestamptz);
 create function public.course_archive_reason(
   evaluated_at timestamptz, in_roster boolean, end_at timestamptz, seen_at timestamptz, latest_due timestamptz,
-  has_assignments boolean default false
+  has_assignments boolean default false, has_undated boolean default false
 ) returns text language sql stable set search_path = '' as $$
   select case
     when in_roster then 'in_roster'
     when seen_at is null then case
       when latest_due > evaluated_at then 'future_due'
-      when latest_due < evaluated_at - interval '45 days' then 'inactive'
+      when not has_undated and latest_due < evaluated_at - interval '45 days' then 'inactive'
       when not has_assignments and end_at < evaluated_at - interval '14 days' then 'ended'
       else 'never_seen'
     end
@@ -115,10 +115,11 @@ begin
         case when c.last_seen_at is null then coalesce(c.course_end_at, c.term_end_at)
           else coalesce((select max(e.end_at) from jsonb_to_recordset(nullif(c.enrollments, 'null'))
           as e(end_at timestamptz)), c.course_end_at, c.term_end_at) end,
-        c.last_seen_at, work.latest_due, work.has_assignments) as reason
+        c.last_seen_at, work.latest_due, work.has_assignments, work.has_undated) as reason
       from public.courses c
       cross join lateral (
-        select max(a.due_at) as latest_due, count(*) > 0 as has_assignments
+        select max(a.due_at) as latest_due, count(*) > 0 as has_assignments,
+          count(a.due_at) < count(*) as has_undated
         from public.assignments a where a.user_id = p_user_id and a.canvas_host = host and a.course_id = c.id
       ) work
       left join jsonb_to_recordset(p_courses) as roster(canvas_course_id bigint, in_roster boolean)
