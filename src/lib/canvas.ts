@@ -30,11 +30,13 @@ function validateCanvasDomain(domain: string): void {
 export async function fetchAllPages<T>(
   token: string,
   domain: string,
-  url: string
+  url: string,
+  signal?: AbortSignal,
 ): Promise<T[]> {
   validateCanvasDomain(domain);
   const origin = `https://${domain.toLowerCase()}`;
   const all: T[] = [];
+  const readPage = (page: string) => signal ? canvasRequest(page, token, signal) : canvasRequest(page, token);
   let nextUrl = url;
   let pageCount = 0;
   const MAX_PAGES = 50;
@@ -42,7 +44,7 @@ export async function fetchAllPages<T>(
   while (nextUrl && pageCount < MAX_PAGES) {
     pageCount++;
     if (new URL(nextUrl).origin !== origin) throw new Error("Unsafe Canvas pagination URL");
-    const response = await canvasRequest(nextUrl, token);
+    const response = await readPage(nextUrl);
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -51,7 +53,7 @@ export async function fetchAllPages<T>(
         }
         // Some installations strip the authentication header. Confirm on
         // the user's own profile before claiming their token is invalid.
-        const profile = await canvasRequest(`${origin}/api/v1/users/self/profile`, token);
+        const profile = await readPage(`${origin}/api/v1/users/self/profile`);
         if (profile.status === 401) throw new CanvasAuthError("Canvas rejected the access token.");
         if (profile.ok) throw new CanvasPermissionError("Canvas did not allow access to this coursework.");
         throw new Error(`Canvas token check returned HTTP ${profile.status}`);
@@ -85,12 +87,13 @@ export async function fetchAllPages<T>(
 
 export async function getCanvasCourses(
   token: string,
-  domain: string
+  domain: string,
+  signal?: AbortSignal,
 ): Promise<CanvasCourse[]> {
   await validateCanvasDomain(domain);
 
   const url = `https://${domain}/api/v1/courses?per_page=100&enrollment_state=active&enrollment_type=student&include[]=term`;
-  const courses = await fetchAllPages<CanvasCourse>(token, domain, url);
+  const courses = await fetchAllPages<CanvasCourse>(token, domain, url, signal);
 
   return courses.filter((c) => c.name && c.name.trim() !== "");
 }
@@ -216,6 +219,7 @@ export async function getCanvasAssignments(
   token: string,
   domain: string,
   courses: CanvasCourse[] = [],
+  signal?: AbortSignal,
 ): Promise<{ assignments: CanvasAssignment[]; partial: boolean }> {
   await validateCanvasDomain(domain);
 
@@ -229,7 +233,7 @@ export async function getCanvasAssignments(
   });
 
   const assignmentsUrl = `https://${domain}/api/v1/planner/items?${params}`;
-  const items = await fetchAllPages<unknown>(token, domain, assignmentsUrl);
+  const items = await fetchAllPages<unknown>(token, domain, assignmentsUrl, signal);
 
   const assignments = items
     .map((item) => plannerItemToAssignment(item, domain))
@@ -242,7 +246,7 @@ export async function getCanvasAssignments(
       let undated: Record<string, unknown>[];
       try {
         undated = await fetchAllPages<Record<string, unknown>>(token, domain,
-          `https://${domain}/api/v1/courses/${course.id}/assignments?bucket=undated&include[]=submission&per_page=100`);
+          `https://${domain}/api/v1/courses/${course.id}/assignments?bucket=undated&include[]=submission&per_page=100`, signal);
       } catch (error) {
         // A listed course can forbid its assignments endpoint (unpublished or
         // restricted course). Keep accessible planner work; never hide other failures.

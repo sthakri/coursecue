@@ -57,10 +57,13 @@ export async function POST(req: NextRequest) {
     { cookies: { getAll: () => [], setAll: () => {} } }
   );
 
-  const result = await syncUserCanvas(serviceClient, userId);
+  const result = await syncUserCanvas(serviceClient, userId, source);
 
   if (result.ok) {
     return NextResponse.json({ success: true, synced: result.synced });
+  }
+  if (result.reason === "coalesced") {
+    return NextResponse.json({ success: false, status: "in_progress" }, { status: 202 });
   }
   if (result.reason === "partial") {
     return NextResponse.json(
