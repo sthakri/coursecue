@@ -1,13 +1,25 @@
+import { z } from "zod";
 import { canvasRequest } from "@/lib/canvas-request";
 import { TablesInsert } from "@/database.types";
 
 type CanvasAssignment = Omit<TablesInsert<"assignments">, "user_id" | "course_id" | "canvas_host">;
 
-export type CanvasCourse = {
-  id: number;
-  name: string;
-  course_code?: string;
-};
+const label = z.string().trim().min(1).nullable().catch(null);
+const instant = z.iso.datetime({ offset: true }).nullable().catch(null);
+const canvasId = z.number().int().positive();
+const courseSchema = z.object({
+  id: canvasId, name: label, enrollment_term_id: canvasId.nullable().catch(null),
+  term: z.object({ id: canvasId.nullable().catch(null), name: label, start_at: instant, end_at: instant }).nullable().catch(null),
+  start_at: instant, end_at: instant, workflow_state: label,
+  enrollments: z.array(z.object({
+    type: label, enrollment_state: label, start_at: instant, end_at: instant,
+  })).nullable().catch(null),
+}).transform(c => ({
+  id: c.id, name: c.name, term_id: c.term?.id ?? c.enrollment_term_id,
+  term_name: c.term?.name ?? null, term_start_at: c.term?.start_at ?? null, term_end_at: c.term?.end_at ?? null,
+  course_start_at: c.start_at, course_end_at: c.end_at, workflow_state: c.workflow_state, enrollments: c.enrollments,
+}));
+export type CanvasCourse = z.infer<typeof courseSchema>;
 
 // Canvas returns 401 for both invalid tokens and some permission errors.
 export class CanvasAuthError extends Error {
@@ -93,9 +105,9 @@ export async function getCanvasCourses(
   await validateCanvasDomain(domain);
 
   const url = `https://${domain}/api/v1/courses?per_page=100&enrollment_state=active&enrollment_type=student&include[]=term`;
-  const courses = await fetchAllPages<CanvasCourse>(token, domain, url, signal);
+  const courses = await fetchAllPages<unknown>(token, domain, url, signal);
 
-  return courses.filter((c) => c.name && c.name.trim() !== "");
+  return courses.map(raw => courseSchema.parse(raw));
 }
 
 export function isCanvasItemCompleted(item: Record<string, unknown>): boolean {
@@ -218,7 +230,7 @@ export function dedupeCoursework<T extends { canvas_course_id: number; canvas_as
 export async function getCanvasAssignments(
   token: string,
   domain: string,
-  courses: CanvasCourse[] = [],
+  courses: Pick<CanvasCourse, "id" | "name">[] = [],
   signal?: AbortSignal,
 ): Promise<{ assignments: CanvasAssignment[]; partial: boolean }> {
   await validateCanvasDomain(domain);

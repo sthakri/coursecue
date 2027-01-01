@@ -64,11 +64,12 @@ export async function syncUserCanvas(
     signal.throwIfAborted();
     const { assignments, partial } = await getCanvasAssignments(token, context.host, courses, signal);
     reason = "db_error";
-    const names = new Map(courses.map(c => [c.id, c.name]));
-    const ids = new Set(assignments.map(a => a.canvas_course_id));
+    const roster = new Map(courses.map(({ id, ...fields }) => [id, { canvas_course_id: id, ...fields, in_roster: true }]));
+    // Planner items can reference courses missing from the active student roster.
+    const extra = new Set(assignments.map(a => a.canvas_course_id).filter(id => !roster.has(id)));
     const snapshot = {
       ...lease,
-      p_courses: Array.from(ids, id => ({ canvas_course_id: id, name: names.get(id) ?? `Course ${id}` })),
+      p_courses: [...roster.values(), ...Array.from(extra, id => ({ canvas_course_id: id, in_roster: false }))],
       p_assignments: assignments,
       p_partial: partial,
       p_ciphertext: !partial && !claim.encrypted_token.startsWith(V2_PREFIX) ? await encrypt(token, context) : null,

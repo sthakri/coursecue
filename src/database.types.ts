@@ -126,6 +126,17 @@ export type Database = {
       }
       courses: {
         Row: {
+          canvas_host: string | null
+          term_id: number | null
+          term_name: string | null
+          term_start_at: string | null
+          term_end_at: string | null
+          course_start_at: string | null
+          course_end_at: string | null
+          workflow_state: string | null
+          enrollments: Json | null
+          last_seen_at: string | null
+          archived_at: string | null
           canvas_course_id: number
           color: string
           created_at: string
@@ -136,6 +147,17 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          canvas_host?: string | null
+          term_id?: number | null
+          term_name?: string | null
+          term_start_at?: string | null
+          term_end_at?: string | null
+          course_start_at?: string | null
+          course_end_at?: string | null
+          workflow_state?: string | null
+          enrollments?: Json | null
+          last_seen_at?: string | null
+          archived_at?: string | null
           canvas_course_id: number
           color?: string
           created_at?: string
@@ -146,6 +168,17 @@ export type Database = {
           user_id: string
         }
         Update: {
+          canvas_host?: string | null
+          term_id?: number | null
+          term_name?: string | null
+          term_start_at?: string | null
+          term_end_at?: string | null
+          course_start_at?: string | null
+          course_end_at?: string | null
+          workflow_state?: string | null
+          enrollments?: Json | null
+          last_seen_at?: string | null
+          archived_at?: string | null
           canvas_course_id?: number
           color?: string
           created_at?: string

@@ -196,6 +196,17 @@ create table if not exists public.courses (
   id               uuid primary key default gen_random_uuid(),
   user_id          uuid not null references auth.users(id) on delete cascade,
   canvas_course_id bigint not null,
+  canvas_host      text,
+  term_id          bigint,
+  term_name        text,
+  term_start_at    timestamptz,
+  term_end_at      timestamptz,
+  course_start_at  timestamptz,
+  course_end_at    timestamptz,
+  workflow_state   text,
+  enrollments      jsonb,
+  last_seen_at     timestamptz,
+  archived_at      timestamptz,
   name             text not null,
   color            text not null default '#6366f1',
   is_active        boolean not null default true,
@@ -296,10 +307,23 @@ begin
     raise exception 'Missing Canvas snapshot';
   end if;
 
-  insert into public.courses (user_id, canvas_course_id, name)
-    select p_user_id, canvas_course_id, name from jsonb_to_recordset(p_courses)
-      as c(canvas_course_id bigint, name text)
-    on conflict (user_id, canvas_course_id) do update set name = excluded.name;
+  -- Planner-only references can supply a missing parent, never a roster sighting.
+  merge into public.courses as prior using jsonb_to_recordset(p_courses) as c(
+    canvas_course_id bigint, name text, in_roster boolean, term_id bigint, term_name text,
+    term_start_at timestamptz, term_end_at timestamptz, course_start_at timestamptz,
+    course_end_at timestamptz, workflow_state text, enrollments jsonb)
+  on prior.user_id = p_user_id and prior.canvas_course_id = c.canvas_course_id
+  when matched and c.in_roster and prior.canvas_host = host then update set
+    name = coalesce(nullif(btrim(c.name), ''), prior.name),
+    term_id = c.term_id, term_name = c.term_name, term_start_at = c.term_start_at, term_end_at = c.term_end_at,
+    course_start_at = c.course_start_at, course_end_at = c.course_end_at,
+    workflow_state = c.workflow_state, enrollments = c.enrollments,
+    last_seen_at = case when p_partial then prior.last_seen_at else state.run_started_at end
+  when not matched then insert (user_id, canvas_host, canvas_course_id, name, term_id, term_name,
+    term_start_at, term_end_at, course_start_at, course_end_at, workflow_state, enrollments, last_seen_at)
+  values (p_user_id, host, c.canvas_course_id, coalesce(nullif(btrim(c.name), ''), 'Course ' || c.canvas_course_id),
+    c.term_id, c.term_name, c.term_start_at, c.term_end_at, c.course_start_at, c.course_end_at,
+    c.workflow_state, c.enrollments, case when c.in_roster and not p_partial then state.run_started_at end);
 
   -- Preserve legacy quiz/discussion UUIDs when the same course and URL identify the item.
   update public.assignments a set canvas_assignment_id = item.canvas_assignment_id

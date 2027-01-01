@@ -11,12 +11,13 @@ do $$
 declare
   student uuid := (select owner_id from fixture);
   version uuid := (select version_id from fixture);
-  courses jsonb := '[{"canvas_course_id":1,"name":"Math"}]';
+  courses jsonb := '[{"canvas_course_id":1,"name":"Math","in_roster":true,"term_id":9}]';
   items jsonb := '[{"canvas_course_id":1,"canvas_assignment_id":7,"title":"Quiz","is_completed":true}]';
   first_run jsonb := public.claim_canvas_sync(student, version, 'manual');
   run text := first_run->>'run';
   lease uuid := (first_run->>'lease_id')::uuid;
   saved uuid;
+  seen timestamptz;
   stamp timestamptz;
   writes bigint;
   next_claim jsonb;
@@ -28,6 +29,8 @@ begin
   exception when raise_exception then assert sqlerrm = 'Stale Canvas sync';
   end;
   assert public.publish_canvas_sync(student, version, run, lease, courses, items, false, 'v2:fixture') = 1;
+  select last_seen_at into strict seen from public.courses where user_id = student and canvas_host = 'example.invalid' and term_id = 9;
+  assert seen is not null;
   select last_synced_at into strict stamp from public.canvas_connections where user_id = student
     and not reconnect_required and encrypted_token = 'v2:fixture';
   assert stamp is not null and (select last_synced_at from public.profiles where id = student) = stamp;
@@ -58,7 +61,8 @@ begin
   update public.canvas_connections set reconnect_required = true where user_id = student;
   items := items || '[{"canvas_course_id":1,"canvas_assignment_id":8,"title":"Lab"}]'::jsonb;
   assert public.publish_canvas_sync(student, version, next_claim->>'run', (next_claim->>'lease_id')::uuid,
-    courses, items, true, 'v2:ignored') = 2;
+    jsonb_set(courses, '{0,name}', '"   "'), items, true, 'v2:ignored') = 2;
+  assert (select name = 'Math' and last_seen_at = seen from public.courses where user_id = student);
   assert (select last_synced_at = stamp and reconnect_required and encrypted_token = 'v2:fixture' from public.canvas_connections where user_id = student);
   assert (select title = 'Updated' and priority = 1 and estimated_minutes = 40 and is_completed from public.assignments where id = saved);
   begin
@@ -90,6 +94,20 @@ begin
     raise exception 'Expired lease accepted';
   exception when raise_exception then assert sqlerrm = 'Stale Canvas sync';
   end;
+end $$;
+do $$
+declare
+  student uuid := (select owner_id from fixture);
+  version uuid := (select version_id from fixture);
+  claim jsonb := public.claim_canvas_sync(student, version, 'manual');
+begin
+  assert public.publish_canvas_sync(student, version, claim->>'run', (claim->>'lease_id')::uuid,
+    '[{"canvas_course_id":3,"in_roster":true},{"canvas_course_id":4,"in_roster":false}]', '[]', false) = 0;
+  assert exists (select from public.courses where user_id = student and canvas_course_id = 3 and last_seen_at is not null);
+  assert exists (select from public.courses where user_id = student and canvas_course_id = 4 and last_seen_at is null);
+  claim := public.claim_canvas_sync(student, version, 'manual');
+  assert public.publish_canvas_sync(student, version, claim->>'run', (claim->>'lease_id')::uuid, '[]', '[]', false) = 0;
+  assert (select count(*) = 3 and bool_and(is_active and archived_at is null) from public.courses where user_id = student);
 end $$;
 reset role;
 
