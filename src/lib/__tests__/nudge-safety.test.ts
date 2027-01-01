@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), send: vi.fn(), generate: vi.fn(), env: { NUDGE_ENABLED: "true" } }));
+vi.mock("node:https", () => ({ request: vi.fn() }));
+vi.mock("@/lib/crypto", () => ({ decrypt: async () => "synthetic", V2_PREFIX: "v2:" }));
 vi.mock("@trigger.dev/sdk", () => ({ queue: (value: unknown) => value, schedules: { task: (value: unknown) => value } }));
 vi.mock("@trigger.dev/sdk/v3", () => ({ queue: (value: unknown) => value, schedules: { task: (value: unknown) => value } }));
 vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ from: mocks.from, rpc: mocks.rpc }) }));
@@ -328,3 +330,21 @@ describe("expired scheduled subscription cleanup", () => {
     }
   });
 });
+
+it.runIf(process.env.LOAD_PROOF === "1")("synthetic load proof", async () => {
+  vi.useRealTimers();
+  const { loadProof } = await import("./load-proof");
+  await loadProof(async claim => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    arrange({ overdue: true });
+    mocks.rpc.mockImplementation(async (name, args) => {
+      expect(name).toBe("claim_nudge");
+      expect(args).toEqual({ p_user_id: "user", p_assignment_id: "assignment", p_type: "overdue" });
+      return { data: await claim() || null };
+    });
+    await Promise.all(Array.from({ length: 12 }, run));
+    expect(mocks.rpc).toHaveBeenCalledTimes(12);
+    expect(mocks.send).toHaveBeenCalledOnce();
+  });
+}, 120_000);
