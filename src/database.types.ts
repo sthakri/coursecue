@@ -46,6 +46,7 @@ export type Database = {
           course_id: string
           created_at: string
           dismissed_at: string | null
+          reminder_revision: number
           due_at: string | null
           estimated_minutes: number | null
           html_url: string | null
@@ -65,6 +66,7 @@ export type Database = {
           course_id: string
           created_at?: string
           dismissed_at?: string | null
+          reminder_revision?: number
           due_at?: string | null
           estimated_minutes?: number | null
           html_url?: string | null
@@ -84,6 +86,7 @@ export type Database = {
           course_id?: string
           created_at?: string
           dismissed_at?: string | null
+          reminder_revision?: number
           due_at?: string | null
           estimated_minutes?: number | null
           html_url?: string | null
@@ -221,6 +224,7 @@ export type Database = {
         Row: {
           assignment_id: string | null
           id: string
+          reminder_revision: number
           nudge_type: string
           sent_at: string
           user_id: string
@@ -228,6 +232,7 @@ export type Database = {
         Insert: {
           assignment_id?: string | null
           id?: string
+          reminder_revision?: number
           nudge_type: string
           sent_at?: string
           user_id: string
@@ -235,6 +240,7 @@ export type Database = {
         Update: {
           assignment_id?: string | null
           id?: string
+          reminder_revision?: number
           nudge_type?: string
           sent_at?: string
           user_id?: string

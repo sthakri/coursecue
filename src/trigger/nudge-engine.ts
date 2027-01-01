@@ -52,7 +52,7 @@ export const nudgeEngine = schedules.task({
     async function recheck(userId: string, sub: PushDevice, ids: string[]) {
       const [profile, work] = await Promise.all([
         readDeliveryProfile(serviceClient, userId, sub),
-        serviceClient.from("active_assignments").select("id, title, due_at")
+        serviceClient.from("active_assignments").select("id, title, due_at, reminder_revision")
           .eq("user_id", userId).in("id", ids).eq("is_completed", false)
           .is("dismissed_at", null).order("due_at"),
       ])
@@ -253,7 +253,7 @@ export const nudgeEngine = schedules.task({
         // Fetch all incomplete assignments due within the widest threshold window.
         const { data: upcomingAssignments } = await serviceClient
           .from("active_assignments")
-          .select("id, title, due_at")
+          .select("id, title, due_at, reminder_revision")
           .eq("user_id", userId)
           .eq("is_completed", false)
           .is("dismissed_at", null)
@@ -266,18 +266,18 @@ export const nudgeEngine = schedules.task({
         if (!upcomingAssignments || upcomingAssignments.length === 0) return
 
         // Fetch already-sent deadline logs for this user's upcoming assignments.
-        const assignmentIds = upcomingAssignments.map((a) => a.id)
+        const revisions = new Map(upcomingAssignments.map(a => [a.id, a.reminder_revision]))
         const { data: sentLogs } = await serviceClient
           .from("nudge_logs")
-          .select("assignment_id, nudge_type")
+          .select("assignment_id, nudge_type, reminder_revision")
           .eq("user_id", userId)
-          .in("assignment_id", assignmentIds)
+          .in("assignment_id", [...revisions.keys()])
           .in("nudge_type", ["12h", "6h", "1h"])
           .throwOnError()
 
         const sentByAssignment = new Map<string, Set<DeadlineType>>()
         for (const l of sentLogs ?? []) {
-          if (!l.assignment_id) continue
+          if (!l.assignment_id || l.reminder_revision !== revisions.get(l.assignment_id)) continue
           const set = sentByAssignment.get(l.assignment_id) ?? new Set<DeadlineType>()
           set.add(l.nudge_type as DeadlineType)
           sentByAssignment.set(l.assignment_id, set)
@@ -308,10 +308,11 @@ export const nudgeEngine = schedules.task({
               user_id: userId,
               assignment_id: a.id,
               nudge_type: threshold.type,
+              reminder_revision: a.reminder_revision,
               sent_at: now.toISOString(),
             })),
             { onConflict: "user_id,assignment_id,nudge_type", ignoreDuplicates: true },
-          ).select("assignment_id")
+          ).select("id, assignment_id")
           if (claimError) {
             console.error(`[nudge-engine] Section B uid=${userId} ${threshold.type} claim failed — NOT sending:`, claimError.message)
             continue
@@ -332,7 +333,8 @@ export const nudgeEngine = schedules.task({
               if (!fresh || (fresh.profile.nudge_frequency === "minimal" && threshold.type !== "1h")) continue
               const sendTime = Date.now()
               const eligible = fresh.assignments.filter(a =>
-                a.due_at && pickDeadlineThreshold(Date.parse(a.due_at) - sendTime, sentByAssignment.get(a.id) ?? new Set<DeadlineType>())?.type === threshold.type)
+                a.due_at && a.reminder_revision === revisions.get(a.id) &&
+                pickDeadlineThreshold(Date.parse(a.due_at) - sendTime, sentByAssignment.get(a.id) ?? new Set<DeadlineType>())?.type === threshold.type)
               const earliest = eligible[0]
               if (!earliest?.due_at) continue
               const deadline = new Date(earliest.due_at)
@@ -359,8 +361,7 @@ export const nudgeEngine = schedules.task({
               .from("nudge_logs")
               .delete()
               .eq("user_id", userId)
-              .in("assignment_id", [...pending])
-              .eq("sent_at", now.toISOString())
+              .in("id", (claimed ?? []).filter(row => row.assignment_id && pending.has(row.assignment_id)).map(row => row.id))
               .eq("nudge_type", threshold.type)
           }
           if (pending.size < claimedList.length) {
