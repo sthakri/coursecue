@@ -62,6 +62,7 @@ create policy "profiles: owner delete"
 create table public.canvas_connections (
   user_id uuid primary key references auth.users(id) on delete cascade,
   canvas_host text not null,
+  canvas_user_id bigint check (canvas_user_id > 0),
   encrypted_token text not null,
   connection_version uuid not null default gen_random_uuid(),
   reconnect_required boolean not null default false,
@@ -69,6 +70,20 @@ create table public.canvas_connections (
   updated_at timestamptz not null default now(),
   last_synced_at timestamptz
 );
+
+-- Protect concurrent first connects and legacy bindings that both read an unbound row.
+create function public.guard_canvas_account() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if old.canvas_host = new.canvas_host and old.canvas_user_id is not null
+      and old.canvas_user_id is distinct from new.canvas_user_id then
+    raise sqlstate 'PT409' using message = 'Disconnect Canvas first to switch accounts.';
+  end if;
+  return new;
+end;
+$$;
+create trigger guard_canvas_account before update of canvas_user_id, canvas_host on public.canvas_connections
+  for each row execute function public.guard_canvas_account();
+
 alter table public.canvas_connections enable row level security;
 revoke all on public.canvas_connections from public, anon, authenticated;
 grant select, insert, update, delete on public.canvas_connections to service_role;

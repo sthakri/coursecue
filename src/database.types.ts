@@ -9,6 +9,7 @@ export type Json =
 type CanvasConnection = {
   user_id: string
   canvas_host: string
+  canvas_user_id: number | null
   encrypted_token: string
   connection_version: string
   reconnect_required: boolean

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
-import { testCanvasConnection } from "@/lib/canvas";
+import { canvasAccountConflict, testCanvasConnection } from "@/lib/canvas";
 import { encrypt } from "@/lib/crypto";
 import { env } from "@/lib/env";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
@@ -51,8 +51,17 @@ export async function POST(req: NextRequest) {
   }
 
   const { token, domain, timezone } = parsed.data;
-  const result = await testCanvasConnection(token, domain);
-  if (!result.success) return NextResponse.json(result, { status: 422 });
+  const service = serviceClient();
+  const { data: existing, error: connectionError } = await service.from("canvas_connections")
+    .select("canvas_host, canvas_user_id").eq("user_id", user.id).maybeSingle();
+  if (connectionError) {
+    return NextResponse.json({ error: "Could not load your Canvas connection. Try again." }, { status: 500 });
+  }
+  const expectedUserId = existing?.canvas_host === domain ? existing.canvas_user_id : null;
+  const result = await testCanvasConnection(token, domain, expectedUserId);
+  if (!result.success) {
+    return NextResponse.json({ error: result.error }, { status: result.conflict ? 409 : 422 });
+  }
 
   const { data: profile, error: readError } = await supabase.from("profiles")
     .select("onboarding_complete").eq("id", user.id).maybeSingle();
@@ -61,17 +70,17 @@ export async function POST(req: NextRequest) {
   }
 
   const reconnecting = profile?.onboarding_complete === true;
-  const service = serviceClient();
   if (!reconnecting) {
     const { error } = await service.from("profiles").upsert({ id: user.id, timezone });
     if (error) return NextResponse.json({ error: "Could not save your profile." }, { status: 500 });
   }
   const { error } = await service.from("canvas_connections").upsert({
-    user_id: user.id, canvas_host: domain,
+    user_id: user.id, canvas_host: domain, canvas_user_id: result.canvasUserId,
     encrypted_token: await encrypt(token, { userId: user.id, host: domain }),
     connection_version: crypto.randomUUID(), reconnect_required: false,
     last_synced_at: null, updated_at: new Date().toISOString(),
   });
+  if (error?.code === "PT409") return NextResponse.json({ error: canvasAccountConflict }, { status: 409 });
   if (error) {
     return NextResponse.json({ error: "Canvas verified your token. Saving it failed. Try again." }, { status: 500 });
   }

@@ -276,29 +276,44 @@ export async function getCanvasAssignments(
   return { assignments: dedupeCoursework(assignments), partial };
 }
 
+export const canvasAccountConflict = "Disconnect Canvas first to switch accounts on this site.";
+
 export async function testCanvasConnection(
   token: string,
-  domain: string
-): Promise<{ success: boolean; courseCount: number; error?: string }> {
+  domain: string,
+  expectedUserId?: number | null,
+): Promise<
+  | { success: true; courseCount: number; canvasUserId: number; error?: never }
+  | { success: false; courseCount: 0; error: string; conflict?: boolean }
+> {
   try {
     await validateCanvasDomain(domain);
+
+    function failure(status: number) {
+      const error = status === 401 || status === 403
+        ? "Canvas couldn't verify your access token. Check it or create a new token, then try again."
+        : status === 429
+          ? "Canvas is receiving too many requests. Wait a few minutes, then try again."
+          : "Canvas is unavailable right now. Please try again later.";
+      return { success: false, courseCount: 0, error } as const;
+    }
+
+    const self = await canvasRequest(`https://${domain}/api/v1/users/self`, token);
+    if (!self.ok) return failure(self.status);
+    const { id } = z.object({ id: canvasId }).parse(await self.json());
+
+    if (expectedUserId != null && id !== expectedUserId) {
+      return { success: false, courseCount: 0, conflict: true, error: canvasAccountConflict };
+    }
 
     const response = await canvasRequest(
       `https://${domain}/api/v1/courses?per_page=50&enrollment_state=active&enrollment_type=student`, token
     );
 
-    if (!response.ok) {
-      const error = response.status === 401 || response.status === 403
-        ? "Canvas couldn't verify your access token. Check it or create a new token, then try again."
-        : response.status === 429
-          ? "Canvas is receiving too many requests. Wait a few minutes, then try again."
-          : "Canvas is unavailable right now. Please try again later.";
-      return { success: false, courseCount: 0, error };
-    }
-
+    if (!response.ok) return failure(response.status);
     const courses: unknown = await response.json();
     if (!Array.isArray(courses)) throw new Error("Unexpected Canvas response");
-    return { success: true, courseCount: courses.length };
+    return { success: true, courseCount: courses.length, canvasUserId: id };
   } catch {
     return {
       success: false,
