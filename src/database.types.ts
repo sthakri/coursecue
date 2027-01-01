@@ -20,8 +20,9 @@ type CanvasConnection = {
 type CanvasSyncState = {
   user_id: string
   connection_version: string
-  issued_run: number
-  published_run: number
+  issued_run: string
+  run_started_at: string | null
+  published_run: string
   published_count: number
   lease_id: string | null
   lease_expires_at: string | null
@@ -326,6 +327,15 @@ export type Database = {
       finish_canvas_sync_failure: {
         Args: CanvasLeaseArgs & { p_reason: string }
         Returns: boolean
+      }
+      publish_canvas_sync: {
+        Args: CanvasLeaseArgs & {
+          p_courses: Json
+          p_assignments: Json
+          p_partial: boolean
+          p_ciphertext?: string | null
+        }
+        Returns: number
       }
       renew_canvas_sync: {
         Args: CanvasLeaseArgs
