@@ -284,6 +284,11 @@ create index if not exists assignments_user_active_due
   on public.assignments (user_id, is_completed, due_at)
   where due_at is not null and dismissed_at is null;
 
+-- Match the active course join even when a dashboard row has no deadline.
+create index assignments_visible_course_workload
+  on public.assignments (user_id, course_id, is_completed, due_at)
+  where dismissed_at is null;
+
 alter table public.assignments enable row level security;
 
 alter table public.canvas_sync_state add column run_started_at timestamptz;
