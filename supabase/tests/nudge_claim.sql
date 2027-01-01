@@ -3,7 +3,7 @@ create extension if not exists dblink;
 select gen_random_uuid() as student, gen_random_uuid() as course \gset
 insert into auth.users(id) values (:'student');
 insert into public.profiles(id) values (:'student');
-insert into public.courses(id, user_id, canvas_course_id, name) values (:'course', :'student', 1, 'Math');
+insert into public.courses(id, user_id, canvas_host, canvas_course_id, name) values (:'course', :'student', 'example.invalid', 1, 'Math');
 insert into public.assignments(user_id, course_id, canvas_host, canvas_course_id, canvas_assignment_id, title)
   select :'student', :'course', 'example.invalid', 1, i, 'Quiz' from generate_series(1,2) i;
 select dblink_connect('peer', format('dbname=%L port=%s', current_database(), current_setting('port')));
