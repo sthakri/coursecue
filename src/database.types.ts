@@ -137,6 +137,8 @@ export type Database = {
           enrollments: Json | null
           last_seen_at: string | null
           archived_at: string | null
+          would_archive: boolean | null
+          archive_reason: string | null
           canvas_course_id: number
           color: string
           created_at: string
@@ -158,6 +160,8 @@ export type Database = {
           enrollments?: Json | null
           last_seen_at?: string | null
           archived_at?: string | null
+          would_archive?: boolean | null
+          archive_reason?: string | null
           canvas_course_id: number
           color?: string
           created_at?: string
@@ -179,6 +183,8 @@ export type Database = {
           enrollments?: Json | null
           last_seen_at?: string | null
           archived_at?: string | null
+          would_archive?: boolean | null
+          archive_reason?: string | null
           canvas_course_id?: number
           color?: string
           created_at?: string
@@ -353,6 +359,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      course_archive_reason: {
+        Args: {
+          evaluated_at: string
+          in_roster: boolean
+          end_at: string | null
+          seen_at: string | null
+          latest_due: string | null
+        }
+        Returns: string
+      }
       claim_canvas_sync: {
         Args: { p_user_id: string; p_version: string; p_source: string }
         Returns: Json
