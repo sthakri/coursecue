@@ -12,6 +12,8 @@ declare
   other_course uuid := gen_random_uuid();
   assignment uuid := gen_random_uuid();
 begin
+  assert not has_function_privilege('authenticated','public.transition_nudges(text,uuid[])','execute');
+  assert not has_function_privilege('anon','public.transition_nudges(text,uuid[])','execute');
   insert into auth.users (id) values (student), (other_student);
   insert into public.profiles (id) values (student), (other_student);
   insert into public.courses (id, user_id, canvas_host, canvas_course_id, name)
@@ -41,6 +43,10 @@ begin
   begin
     insert into public.nudge_logs (user_id, assignment_id, nudge_type)
       values (other_student, assignment, '6h');
+    -- A foreign deadline is suppressed before the composite FK runs.
+    if found then raise exception 'Cross-owner deadline accepted'; end if;
+    insert into public.nudge_logs(user_id, assignment_id, nudge_type)
+      values (other_student, assignment, 'overdue');
     raise exception 'Cross-owner worker claim succeeded';
   exception when foreign_key_violation then null;
   end;

@@ -7,7 +7,7 @@ import { createServerClient } from "@supabase/ssr"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { env } from "@/lib/env"
 import { syncUserCanvas } from "@/lib/canvas-sync"
-import { sendPushNotification } from "@/lib/webpush"
+import { nudgeDelivery } from "@/lib/nudge-delivery"
 import type { Database } from "@/database.types"
 import type webpush from "web-push"
 import ws from "ws"
@@ -126,21 +126,12 @@ export async function notifyTokenExpired(
 
   if (!subs || subs.length === 0) return
 
-  // Claim before send. assignment_id is NULL so no conflict is possible;
-  // a claim failure (e.g. CHECK not yet migrated) means do NOT send.
-  const sentAt = new Date().toISOString()
-  const { error: claimError } = await serviceClient.from("nudge_logs").insert({
-    user_id: userId,
-    assignment_id: null,
-    nudge_type: "token_expired",
-    sent_at: sentAt,
-  })
-  if (claimError) {
-    console.error(`[canvas-sync] uid=${userId} token_expired claim failed — NOT sending:`, claimError.message)
-    return
-  }
-
-  let delivered = false
+  const { data: claim, error } = await serviceClient.from("nudge_logs")
+    .insert({ user_id: userId, assignment_id: null, nudge_type: "token_expired" })
+    .select("id").maybeSingle()
+  if (error || !claim) return
+  const claimId = claim.id
+  const delivery = nudgeDelivery(serviceClient, [claimId])
   for (const sub of subs) {
     const subscription: webpush.PushSubscription = {
       endpoint: sub.endpoint,
@@ -149,7 +140,7 @@ export async function notifyTokenExpired(
     try {
       const current = await readDeliveryProfile(serviceClient, userId, sub)
       if (!current?.canvas_reconnect_required || !canNotify(current, new Date())) continue
-      await sendPushNotification(
+      await delivery.send([claimId],
         subscription,
         "Add a new Canvas access token to resume assignment updates.",
         "Reconnect Canvas",
@@ -158,7 +149,6 @@ export async function notifyTokenExpired(
         undefined,
         "canvas-reconnect",
       )
-      delivered = true
     } catch (err: unknown) {
       const statusCode = (err as { statusCode?: number })?.statusCode
       if (statusCode === 410 || statusCode === 404) {
@@ -169,16 +159,7 @@ export async function notifyTokenExpired(
     }
   }
 
-  if (!delivered) {
-    // Nothing went out — release the claim so the next run retries.
-    await serviceClient
-      .from("nudge_logs")
-      .delete()
-      .eq("user_id", userId)
-      .eq("nudge_type", "token_expired")
-      .eq("sent_at", sentAt)
-    console.log(`[canvas-sync] uid=${userId} released token_expired claim (0 devices delivered)`)
-  } else {
+  if (await delivery.finish()) {
     await serviceClient.from("nudge_events").insert({ user_id: userId, nudge_type: "token_expired" })
   }
 }

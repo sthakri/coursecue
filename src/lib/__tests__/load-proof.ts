@@ -11,7 +11,8 @@ const batch = (start: number, size: number) => Array.from({ length: size }, (_, 
 const student = (i: number) => "00000000-0000-4000-8000-" + String(i).padStart(12, "0");
 const host = (i: number) => `campus${i % 2}.example.invalid`;
 
-export async function loadProof(race: (claim: () => Promise<string>) => Promise<void>) {
+type Transition = (args: { action: string; ids?: string[] }) => Promise<number>;
+export async function loadProof(race: (claim: () => Promise<string>, transition: Transition) => Promise<void>) {
   // Only use the ID just returned by Docker. No database URL or published port.
   const id = execFileSync("docker", ["run", "--rm", "-d", "--network", "none",
     "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:16"], { encoding: "utf8" }).trim();
@@ -115,9 +116,10 @@ export async function loadProof(race: (claim: () => Promise<string>) => Promise<
       const winner = await sql(`select public.claim_nudge('${owner}','${item}','overdue')`);
       decisions++;
       return winner;
-    });
+    }, async ({ action, ids }) => Number(await sql(
+      `select public.transition_nudges('${action}', '{${ids ?? []}}')`)));
     expect(decisions).toBe(12);
-    expect(await sql("select count(*) from public.nudge_logs")).toBe("1");
+    expect(await sql("select count(*) from public.nudge_logs where delivery_state='delivered'")).toBe("1");
     process.stdout.write(`nudges: 12 workers, 1 claim, 1 mock send, ${Math.round(performance.now() - start)} ms\n`);
 
     const latency = await sql(`

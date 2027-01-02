@@ -224,6 +224,7 @@ export type Database = {
       nudge_logs: {
         Row: {
           assignment_id: string | null
+          delivery_state: string
           id: string
           reminder_revision: number
           nudge_type: string
@@ -232,6 +233,7 @@ export type Database = {
         }
         Insert: {
           assignment_id?: string | null
+          delivery_state?: string
           id?: string
           reminder_revision?: number
           nudge_type: string
@@ -240,6 +242,7 @@ export type Database = {
         }
         Update: {
           assignment_id?: string | null
+          delivery_state?: string
           id?: string
           reminder_revision?: number
           nudge_type?: string
@@ -385,6 +388,7 @@ export type Database = {
         Args: { p_user_id: string; p_version: string; p_source: string }
         Returns: Json
       }
+      transition_nudges: { Args: { action: string; ids?: string[] }; Returns: number }
       claim_nudge: {
         Args: { p_user_id: string; p_assignment_id: string; p_type: string }
         Returns: string | null

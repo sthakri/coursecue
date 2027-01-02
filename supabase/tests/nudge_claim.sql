@@ -47,6 +47,56 @@ begin
     end loop;
   end loop;
 end $$;
+-- A crash leaves no evidence of whether the push service accepted the request.
+do $$
+declare
+  owner_id uuid := (select student from fixture);
+  item uuid := (select items[2] from fixture);
+  stale uuid;
+  winner uuid;
+  other uuid;
+  count_peer integer;
+begin
+  insert into public.nudge_logs(user_id, assignment_id, nudge_type)
+    values (owner_id, item, '1h') returning id into strict stale;
+  update public.nudge_logs set sent_at = clock_timestamp() - interval '6 minutes' where id = stale;
+  commit;
+  assert public.transition_nudges('check', array[stale]) = 0;
+  assert public.transition_nudges('expire') = 1;
+  perform dblink_send_query('peer', $query$select public.transition_nudges('expire')$query$);
+  commit;
+  select n into strict count_peer from dblink_get_result('peer') as result(n int);
+  perform * from dblink_get_result('peer') as drained(n int);
+  assert count_peer = 0;
+  assert (select delivery_state = 'uncertain' from public.nudge_logs where id = stale);
+  assert public.transition_nudges('release', array[stale]) = 0;
+  assert public.transition_nudges('delivered', array[stale]) = 0;
+  insert into public.nudge_logs(user_id, assignment_id, nudge_type)
+    values (owner_id, item, '1h') on conflict do nothing;
+  assert not found;
+
+  -- A definite transient refusal allows a fresh winner. Race for that same slot.
+  stale := public.claim_nudge(owner_id, item, 'overdue');
+  assert stale is not null and public.transition_nudges('release', array[stale]) = 1;
+  commit;
+  winner := public.claim_nudge(owner_id, item, 'overdue');
+  assert winner is not null and winner <> stale;
+  perform dblink_send_query('peer', format('select public.claim_nudge(%L,%L,''overdue'')', owner_id, item));
+  for i in 1..100 loop
+    exit when exists (select from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid)));
+    perform pg_sleep(0.01);
+    if i = 100 then raise exception 'Missing retry contention'; end if;
+  end loop;
+  commit;
+  select id into strict other from dblink_get_result('peer') as result(id uuid);
+  perform * from dblink_get_result('peer') as drained(id uuid);
+  assert other is null and public.transition_nudges('release', array[stale]) = 0;
+  assert public.transition_nudges('delivered', array[winner]) = 1;
+  assert public.transition_nudges('release', array[winner]) = 0;
+  assert public.claim_nudge(owner_id, item, 'overdue') is null;
+  assert (select delivery_state = 'delivered' from public.nudge_logs where id = winner);
+  raise notice 'Expired claim uncertain, replay suppressed, one retry winner, stale worker fenced, delivery retained';
+end $$;
 select dblink_disconnect('peer');
 reset role;
 delete from auth.users where id = :'student';

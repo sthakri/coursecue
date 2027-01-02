@@ -6,7 +6,7 @@ import { queue, schedules } from "@trigger.dev/sdk"
 import { createServerClient } from "@supabase/ssr"
 import { env } from "@/lib/env"
 import { generateProductiveWindowNudge } from "@/lib/nim"
-import { sendPushNotification } from "@/lib/webpush"
+import { nudgeDelivery } from "@/lib/nudge-delivery"
 import { getLocalHour, getLocalDay, getDefaultTimezone, coerceTimezone } from "@/lib/time"
 import {
   pickDeadlineThreshold,
@@ -48,6 +48,9 @@ export const nudgeEngine = schedules.task({
         realtime: { transport: ws as unknown as typeof WebSocket },
       },
     )
+
+    const { error: expiryError } = await serviceClient.rpc("transition_nudges", { action: "expire" })
+    if (expiryError) throw new Error("Could not expire nudge claims")
 
     async function recheck(userId: string, sub: PushDevice, ids: string[]) {
       const [profile, work] = await Promise.all([
@@ -192,7 +195,7 @@ export const nudgeEngine = schedules.task({
         if (claimError || !claimId) return
 
         // Send to ALL devices for this user.
-        let delivered = false
+        const delivery = nudgeDelivery(serviceClient, [claimId])
         for (const sub of subs) {
           const subscription: webpush.PushSubscription = {
             endpoint: sub.endpoint,
@@ -204,8 +207,7 @@ export const nudgeEngine = schedules.task({
             const due = Date.parse(fresh.assignments[0].due_at ?? "")
             const sendTime = Date.now()
             if (!Number.isFinite(due) || due <= sendTime || due >= sendTime + 14 * 86_400_000) continue
-            await sendPushNotification(subscription, nudgeText, "Time to study", 60 * 60)
-            delivered = true
+            await delivery.send([claimId], subscription, nudgeText, "Time to study", 60 * 60)
             console.log(`[nudge-engine] Section A uid=${userId} push accepted by service`)
           } catch (err: unknown) {
             const statusCode = (err as { statusCode?: number })?.statusCode
@@ -217,13 +219,9 @@ export const nudgeEngine = schedules.task({
           }
         }
 
-        if (delivered) {
+        if (await delivery.finish()) {
           productiveWindowSent++
           await serviceClient.from("nudge_events").insert({ user_id: userId, nudge_type: "productive_window" })
-        } else {
-          // Nothing went out — release the claim so the next run retries.
-          await serviceClient.from("nudge_logs").delete().eq("user_id", userId).eq("id", claimId)
-          console.log(`[nudge-engine] Section A uid=${userId} released claim (0 devices delivered)`)
         }
       }),
     )
@@ -309,7 +307,6 @@ export const nudgeEngine = schedules.task({
               assignment_id: a.id,
               nudge_type: threshold.type,
               reminder_revision: a.reminder_revision,
-              sent_at: now.toISOString(),
             })),
             { onConflict: "user_id,assignment_id,nudge_type", ignoreDuplicates: true },
           ).select("id, assignment_id")
@@ -318,11 +315,11 @@ export const nudgeEngine = schedules.task({
             continue
           }
 
-          const claimedIds = new Set((claimed ?? []).map(row => row.assignment_id))
-          const claimedList = list.filter(row => claimedIds.has(row.id))
+          const claimByAssignment = new Map((claimed ?? []).map(row => [row.assignment_id, row.id]))
+          const claimedList = list.filter(row => claimByAssignment.has(row.id))
           if (!claimedList.length) continue
           const ids = claimedList.map(a => a.id)
-          const pending = new Set(ids)
+          const delivery = nudgeDelivery(serviceClient, [...claimByAssignment.values()])
           for (const sub of subs) {
             const subscription: webpush.PushSubscription = {
               endpoint: sub.endpoint,
@@ -342,9 +339,8 @@ export const nudgeEngine = schedules.task({
               if (ttl <= 0) continue
               const message = buildDeadlineMessage(earliest.title, eligible.length, deadline, coerceTimezone(fresh.profile.timezone))
               const title = eligible.length === 1 ? "Assignment due soon" : "Assignments due soon"
-              await sendPushNotification(subscription, message, title, ttl, eligible.length === 1 ? earliest.id : undefined)
-              for (const item of eligible) pending.delete(item.id)
-              console.log(`[nudge-engine] Section B uid=${userId} ${threshold.type} push sent successfully ✓`)
+              await delivery.send(eligible.map(item => claimByAssignment.get(item.id)!),
+                subscription, message, title, ttl, eligible.length === 1 ? earliest.id : undefined)
             } catch (err: unknown) {
               const statusCode = (err as { statusCode?: number })?.statusCode
               if (statusCode === 410 || statusCode === 404) {
@@ -355,16 +351,7 @@ export const nudgeEngine = schedules.task({
             }
           }
 
-          // Release only assignments that reached no device.
-          if (pending.size) {
-            await serviceClient
-              .from("nudge_logs")
-              .delete()
-              .eq("user_id", userId)
-              .in("id", (claimed ?? []).filter(row => row.assignment_id && pending.has(row.assignment_id)).map(row => row.id))
-              .eq("nudge_type", threshold.type)
-          }
-          if (pending.size < claimedList.length) {
+          if (await delivery.finish()) {
             deadlineSent++
             await serviceClient.from("nudge_events").insert({ user_id: userId, nudge_type: threshold.type })
           }
@@ -452,7 +439,7 @@ export const nudgeEngine = schedules.task({
           if (claimError || !claimId) continue
 
           console.log(`[nudge-engine] Section D uid=${userId} overdue nudge claimed`)
-          let delivered = false
+          const delivery = nudgeDelivery(serviceClient, [claimId])
           for (const sub of subs) {
             const subscription: webpush.PushSubscription = {
               endpoint: sub.endpoint,
@@ -465,8 +452,7 @@ export const nudgeEngine = schedules.task({
               const remainingTtl = overdueReminderTtl(current.due_at, new Date())
               if (remainingTtl === 0) continue
               const nudgeText = `${formatAssignmentTitle(current.title)} is past due. Open your planner to review it.`
-              await sendPushNotification(subscription, nudgeText, "Overdue assignment", remainingTtl, a.id)
-              delivered = true
+              await delivery.send([claimId], subscription, nudgeText, "Overdue assignment", remainingTtl, a.id)
             } catch (err: unknown) {
               const statusCode = (err as { statusCode?: number })?.statusCode
               if (statusCode === 410 || statusCode === 404) {
@@ -477,13 +463,9 @@ export const nudgeEngine = schedules.task({
             }
           }
 
-          if (delivered) {
+          if (await delivery.finish()) {
             overdueSent++
             await serviceClient.from("nudge_events").insert({ user_id: userId, nudge_type: "overdue" })
-          } else {
-            // Nothing went out — release the claim so the next run retries.
-            await serviceClient.from("nudge_logs").delete().eq("user_id", userId).eq("id", claimId)
-            console.log(`[nudge-engine] Section D uid=${userId} released overdue claim (0 devices delivered)`)
           }
         }
       }),
