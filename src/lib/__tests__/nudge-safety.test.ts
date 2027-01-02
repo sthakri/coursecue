@@ -34,6 +34,13 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
   const second = { ...assignment, id: "second", title: "Lab" };
   let claimed = false;
   mocks.rpc.mockImplementation((name, args) => {
+    if (name === "transition_nudges") {
+      if (args.action === "release") {
+        const keep = history.filter(row => !args.ids.includes(row.assignment_id));
+        history.splice(0, history.length, ...keep);
+      }
+      return { data: args.ids?.length ?? 0 };
+    }
     expect(name).toBe("claim_nudge");
     const key = args.p_type === "productive_window" ? args.p_user_id : args.p_assignment_id;
     if (scenario.claimError) return { error: new Error("Claim failed") };
@@ -67,7 +74,7 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
     builder.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
       let data: unknown[] = [];
       let error: Error | null = null;
-      if (table === "nudge_logs" && operation === "insert") claimed = true;
+      if (table === "nudge_logs" && operation === "insert") { claimed = true; data = [{ id: "token" }]; }
       const change = claimed ? scenario.afterClaim : undefined;
       if (table === "profiles") {
         const quiet = scenario.quiet || change === "quiet";
@@ -104,7 +111,8 @@ function arrange(scenario: Scenario = {}, subscriptions = [{ ...device }]) {
       if (table === "nudge_logs" && operation === "read" && !single) data = history;
       if (table === "nudge_logs" && operation === "upsert") {
         claimed = true;
-        data = scenario.claimLost ? [] : rows.filter(row => row.reminder_revision === current.reminder_revision);
+        data = scenario.claimLost ? [] : rows.filter(row => row.reminder_revision === current.reminder_revision)
+          .map(row => ({ ...row, id: row.assignment_id }));
         if (!scenario.claimError) history.push(...data as Log[]);
         if (scenario.claimError) error = new Error("Claim write failed");
       }
@@ -129,7 +137,7 @@ beforeEach(() => {
 });
 
 describe("Canvas token expiry notification safety", () => {
-  const notify = () => notifyTokenExpired({ from: mocks.from } as unknown as Parameters<typeof notifyTokenExpired>[0], "user");
+  const notify = () => notifyTokenExpired({ from: mocks.from, rpc: mocks.rpc } as unknown as Parameters<typeof notifyTokenExpired>[0], "user");
 
   it("does not read preferences or send when notifications are globally disabled", async () => {
     arrange();
@@ -195,7 +203,7 @@ describe("scheduled nudge safety", () => {
   ])("only the winning worker sends $type", async ({ type, options, title }) => {
     arrange(options);
     await Promise.all([run(), run()]);
-    expect(mocks.rpc.mock.calls).toEqual(Array(2).fill(["claim_nudge", {
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === "claim_nudge")).toEqual(Array(2).fill(["claim_nudge", {
       p_user_id: "user", p_assignment_id: assignment.id, p_type: type,
     }]));
     expect(mocks.send).toHaveBeenCalledOnce();
@@ -205,7 +213,7 @@ describe("scheduled nudge safety", () => {
   it.each([{ productive: true }, { overdue: true }])("fails closed on a claim error: %j", async options => {
     arrange({ ...options, claimError: true });
     await run();
-    expect(mocks.rpc).toHaveBeenCalledOnce();
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === "claim_nudge")).toHaveLength(1);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
@@ -220,7 +228,7 @@ describe("scheduled nudge safety", () => {
   it.each([{ productive: true }, { overdue: true }])("rechecks claimed work for %j", async options => {
     arrange({ ...options, afterClaim: "completed" });
     await run();
-    expect(mocks.rpc).toHaveBeenCalledOnce();
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === "claim_nudge")).toHaveLength(1);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
@@ -233,7 +241,7 @@ describe("scheduled nudge safety", () => {
 
   it("skips a reconnect push when paused after claiming", async () => {
     arrange({ afterClaim: "paused" });
-    await notifyTokenExpired({ from: mocks.from } as unknown as Parameters<typeof notifyTokenExpired>[0], "user");
+    await notifyTokenExpired({ from: mocks.from, rpc: mocks.rpc } as unknown as Parameters<typeof notifyTokenExpired>[0], "user");
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
@@ -291,9 +299,38 @@ describe("scheduled nudge safety", () => {
   });
 });
 
+describe("push claim outcomes", () => {
+  it.each([[429, "release"], [500, "release"], [503, "release"], [undefined, "uncertain"], [403, "rejected"]])(
+    "settles a provider failure (%s) as %s", async (statusCode, action) => {
+      arrange();
+      mocks.send.mockRejectedValueOnce({ statusCode });
+      await run();
+      expect(mocks.rpc).toHaveBeenCalledWith("transition_nudges", { action, ids: [assignment.id] });
+      await run();
+      await run();
+      expect(mocks.send).toHaveBeenCalledTimes(action === "release" ? 2 : 1);
+    },
+  );
+
+  it("blocks a worker that lost its lease before dispatch", async () => {
+    arrange();
+    mocks.rpc.mockReturnValueOnce({ data: 0 }).mockReturnValueOnce({ data: 0 });
+    await run();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps acceptance when another device rejects the push", async () => {
+    arrange({}, [device, { ...device, endpoint: device.endpoint + "2" }]);
+    mocks.send.mockRejectedValueOnce({ statusCode: 429 });
+    await run();
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(mocks.rpc).toHaveBeenCalledWith("transition_nudges", { action: "delivered", ids: [assignment.id] });
+  });
+});
+
 describe("expired scheduled subscription cleanup", () => {
   const senders = [
-    { name: "Canvas token", scenario: {}, run: () => notifyTokenExpired({ from: mocks.from } as unknown as Parameters<typeof notifyTokenExpired>[0], "user") },
+    { name: "Canvas token", scenario: {}, run: () => notifyTokenExpired({ from: mocks.from, rpc: mocks.rpc } as unknown as Parameters<typeof notifyTokenExpired>[0], "user") },
     { name: "deadline", scenario: {}, run },
     { name: "productive window", scenario: { productive: true }, run },
     { name: "overdue", scenario: { overdue: true }, run },
@@ -334,17 +371,18 @@ describe("expired scheduled subscription cleanup", () => {
 it.runIf(process.env.LOAD_PROOF === "1")("synthetic load proof", async () => {
   vi.useRealTimers();
   const { loadProof } = await import("./load-proof");
-  await loadProof(async claim => {
+  await loadProof(async (claim, transition) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
     arrange({ overdue: true });
     mocks.rpc.mockImplementation(async (name, args) => {
+      if (name === "transition_nudges") return { data: await transition(args) };
       expect(name).toBe("claim_nudge");
       expect(args).toEqual({ p_user_id: "user", p_assignment_id: "assignment", p_type: "overdue" });
       return { data: await claim() || null };
     });
     await Promise.all(Array.from({ length: 12 }, run));
-    expect(mocks.rpc).toHaveBeenCalledTimes(12);
+    expect(mocks.rpc.mock.calls.filter(([name]) => name === "claim_nudge")).toHaveLength(12);
     expect(mocks.send).toHaveBeenCalledOnce();
   });
 }, 120_000);
