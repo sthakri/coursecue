@@ -29,10 +29,16 @@ next-env.d.ts
 /public/worker-*.js
 /public/workbox-*.js
 
-# Local agent instructions and maintenance notes; public documentation is in README.md
-/AGENTS.md
+# Local agent settings and private notes
+/AGENTS.local.md
+/.codex/
+/.cursor/
 /CLAUDE.md
-/docs/
+/docs/*
+!/docs/prd.md
+!/docs/design.md
+!/docs/adr/
+!/docs/load-test.md
 /CONTRIBUTING.md
 /ui-registry.md
 /DEPLOYMENT.md

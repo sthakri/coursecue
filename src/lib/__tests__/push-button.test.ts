@@ -39,7 +39,6 @@ vi.mock("react", async (importOriginal) => {
 });
 
 vi.mock("@/components/ui/button", () => ({ Button: "button" }));
-vi.mock("@/components/ui/skeleton", () => ({ Skeleton: "span" }));
 vi.mock("lucide-react", () => ({ CheckCircle: "svg", Bell: "svg", Loader2: "svg" }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/env", () => ({
