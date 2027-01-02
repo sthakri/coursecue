@@ -42,12 +42,12 @@ begin
   perform public.publish_canvas_sync(student, version, claim->>'run', (claim->>'lease_id')::uuid, roster, '[]', false);
   assert (select archived_at is null and would_archive is false and archive_reason = 'in_roster'
     from public.courses where user_id = student and canvas_course_id = 1);
-  -- Legacy fall imports may have no roster timestamp. Keep undated work and future deadlines.
+  -- Legacy fall imports may have no roster timestamp. Keep undated-only work and future deadlines.
   insert into public.courses(user_id, canvas_host, canvas_course_id, name, term_end_at)
     select student, 'one.invalid', i, 'Fall', now() - interval '100 days' from generate_series(6, 10) i;
   insert into public.assignments(user_id, canvas_host, course_id, canvas_course_id, canvas_assignment_id, title, due_at)
     select student, canvas_host, id, canvas_course_id, 10, 'Fall work', case canvas_course_id
-      when 7 then now() + interval '2 days' when 9 then null else now() - interval '60 days' end
+      when 6 then now() - interval '15 days' when 7 then now() + interval '2 days' when 9 then null else now() - interval '60 days' end
     from public.courses where user_id = student and canvas_course_id in (6,7,9,10);
   roster := '[{"canvas_course_id":10,"in_roster":true}]';
   claim := public.claim_canvas_sync(student, version, 'manual');
@@ -65,16 +65,30 @@ begin
   insert into public.nudge_logs(user_id, assignment_id, nudge_type) values (student, archived_item, '1h');
   assert not exists (select from public.nudge_logs where user_id = student and assignment_id = archived_item);
 
-  -- A stale deadline must not hide the undated work already in legacy course 9.
+  -- Mixed work qualifies only after the latest dated deadline clears grace.
+  assert public.course_archive_reason(now(), false, null, null, now() - interval '14 days', true, true) = 'never_seen';
   insert into public.assignments(user_id, canvas_host, course_id, canvas_course_id, canvas_assignment_id, title, due_at)
-    select student, canvas_host, id, canvas_course_id, 11, 'Old deadline', now() - interval '60 days'
-    from public.courses where user_id = student and canvas_course_id = 9;
+    select student, canvas_host, id, canvas_course_id, 11, 'Old deadline', now() - interval '15 days'
+    from public.courses where user_id = student and canvas_course_id in (7,9);
+  claim := public.claim_canvas_sync(student, version, 'manual');
+  perform public.publish_canvas_sync(student, version, claim->>'run', (claim->>'lease_id')::uuid, '[]', '[]', true);
+  assert (select archived_at is null from public.courses where user_id = student and canvas_course_id = 9);
+
   claim := public.claim_canvas_sync(student, version, 'manual');
   perform public.publish_canvas_sync(student, version, claim->>'run', (claim->>'lease_id')::uuid,
     '[{"canvas_course_id":6,"in_roster":true}]', '[]', false);
+  assert (select archived_at is not null and archive_reason = 'inactive' from public.courses
+    where user_id = student and canvas_course_id = 9);
+  assert (select archive_reason = 'future_due' from public.courses where user_id = student and canvas_course_id = 7);
+  assert not exists (select from public.active_assignments where user_id = student and canvas_course_id = 9);
+
+  claim := public.claim_canvas_sync(student, version, 'manual');
+  perform public.publish_canvas_sync(student, version, claim->>'run', (claim->>'lease_id')::uuid,
+    '[{"canvas_course_id":9,"in_roster":true},{"canvas_course_id":6,"in_roster":true}]', '[]', false);
   assert (select archived_at is null and would_archive is false from public.courses
     where user_id = student and canvas_course_id = 9);
-  assert (select count(*) = 2 from public.active_assignments where user_id = student and canvas_course_id = 9);
+  assert (select count(*) = 2 and count(due_at) = 1 from public.active_assignments
+    where user_id = student and canvas_course_id = 9);
   assert exists (select from public.active_assignments where user_id = student and id = archived_item);
   assert public.claim_nudge(student, archived_item, 'overdue') is not null;
 end $$;

@@ -319,7 +319,7 @@ create function public.course_archive_reason(
     when in_roster then 'in_roster'
     when seen_at is null then case
       when latest_due > evaluated_at then 'future_due'
-      when not has_undated and latest_due < evaluated_at - interval '45 days' then 'inactive'
+      when latest_due < evaluated_at - interval '14 days' then 'inactive'
       when not has_assignments and end_at < evaluated_at - interval '14 days' then 'ended'
       else 'never_seen'
     end
