@@ -71,9 +71,3 @@ export const completeAssignmentSchema = z.object({
   assignmentId: z.string().uuid(),
   completed: z.boolean().default(true),
 });
-
-export function validateBody<T>(schema: z.ZodType<T>, body: unknown): [T, null] | [null, string] {
-  const result = schema.safeParse(body);
-  if (result.success) return [result.data, null];
-  return [null, result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")];
-}

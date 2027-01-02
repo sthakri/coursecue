@@ -15,7 +15,7 @@ Use `npm run dev` for local development. Both Next.js scripts select webpack.
 ## Before changing code
 
 Read the [PRD](docs/prd.md) for scope, the [design](docs/design.md) for
-contracts and [Git workflow](docs/git-workflow.md) for delivery.
+contracts. Follow the Git rules below and the [PR template](.github/pull_request_template.md).
 Check the relevant [ADRs](docs/adr/) before changing an accepted decision.
 Ask the owner if scope or architecture is unclear.
 
@@ -56,6 +56,10 @@ owner. Use these logical boundaries even where modules share a directory.
   Reject older runs and preserve student overrides and reminder times.
 - Use design tokens from `src/app/globals.css`. Never hardcode colors.
   Style callers through `className` and leave UI primitives intact.
+- Reuse existing variants. Use semantic tokens for charts and SVGs too.
+  Ask before changing the palette. Check keyboard focus, reduced motion,
+  labeled status cues and contrast (4.5:1 normal text, 3:1 large text and controls).
+  Aim for 44px touch targets and check the 24px minimum or spacing exception.
 - Validate external input and rate-limit public routes. Use the server
   Supabase client in server code and the browser client in Client Components.
 
@@ -68,6 +72,12 @@ owner. Use these logical boundaries even where modules share a directory.
   Conventional Commits in dependency order. Separate refactors and formatting.
 - Fetch before opening the PR. Rebase only if main moved. After rebasing
   your own published branch, use `git push --force-with-lease`.
+- Check `git diff --staged --check` and use imperative subjects up to 72 characters.
+  After fetching, check `git rev-list --left-right --count origin/main...HEAD`.
+  Inspect incoming changes before rebasing. Review `git diff origin/main...HEAD`,
+  run `git diff --check origin/main...HEAD` and confirm a clean tree.
+- Push with `git push -u origin HEAD`. Inspect unexpected remote changes before
+  retrying a rejected lease. Pause unrelated merges if main fails checks.
 
 ## Never do
 
@@ -80,6 +90,6 @@ owner. Use these logical boundaries even where modules share a directory.
 
 - Commit tests with the logic they cover. Verify the final branch after any rebase.
 - Report exact commands, exit codes and output. Redact secrets before sharing.
-- Complete all five PR sections in the workflow. Use the intended squash
+- Complete all five sections of the PR template. Use the intended squash
   subject as the title. Check the file list and give the owner the PR link.
 - Stop for owner review. The owner approves and merges.
